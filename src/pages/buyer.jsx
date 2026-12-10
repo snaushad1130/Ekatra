@@ -1,0 +1,2761 @@
+// Buyer-facing pages: explore, property detail, dashboard and account.
+import { useEffect, useMemo, useState } from 'react';
+import { AMENITIES, CATEGORIES, CITIES, LOCALITIES } from '../data/seed';
+import {
+  approvedTierIndex,
+  costBreakdown,
+  currentPrice,
+  isGroupLive,
+  maxSaving,
+  maxTierTarget,
+  nextTier,
+  useApp,
+} from '../state/AppState';
+import { useNav } from '../state/nav';
+import {
+  Avatar,
+  Badge,
+  Button,
+  Card,
+  Chips,
+  ConfirmDialog,
+  EmptyState,
+  Field,
+  Icon,
+  IconButton,
+  Input,
+  Modal,
+  Notice,
+  PageHead,
+  ProgressBar,
+  PropertyArt,
+  SectionHead,
+  Select,
+  Skeleton,
+  StatCard,
+  Tabs,
+  Textarea,
+  Toggle,
+  cx,
+  formatDate,
+  formatINR,
+  formatPrice,
+  useIsMobile,
+} from '../components/ui';
+import { GroupCounts, PropertyCard, PropertyImage, TierLadder } from '../components/cards';
+import { JoinGroupModal } from './groups';
+export function BuyerDashboard({ go: e }) {
+  let { s: t, sel } = useApp(),
+    r = useIsMobile(),
+    a = sel.me(),
+    [i, s] = useState(''),
+    o = t.groups.filter((c) => t.joined[c.id]),
+    l = o
+      .filter((c) => isGroupLive(c) || c.status === 'Booking in progress')
+      .reduce((c, w) => c + (w.regular - currentPrice(w)), 0),
+    m = t.visits.filter(
+      (c) => c.buyerId === a.id && ['Confirmed', 'Requested', 'Rescheduled'].includes(c.status),
+    ),
+    h = sel
+      .publicProps()
+      .filter((c) => (a.prefs || []).includes(c.category) && !t.favs.includes(c.id))
+      .slice(0, r ? 4 : 3);
+  return (
+    <div className="page">
+      <div className="welcome">
+        <div>
+          <span className="eyebrow light">Good evening</span>
+          <h1>
+            {'Welcome back, '}
+            {a.name.split(' ')[0]}
+          </h1>
+          <p>
+            {'You are in '}
+            {o.length}
+            {' groups with an estimated '}
+            {formatPrice(l)}
+            {' in builder-approved savings so far.'}
+          </p>
+        </div>
+        <form
+          className="welcome-search"
+          onSubmit={(c) => {
+            (c.preventDefault(),
+              e('explore', {
+                filters: {
+                  text: i,
+                },
+              }));
+          }}
+        >
+          <Icon n="search" s={18} />
+          <input
+            placeholder="Search by locality, project or builder"
+            value={i}
+            onChange={(c) => s(c.target.value)}
+          />
+          <Button type="submit" size="sm" v="emerald">
+            Search
+          </Button>
+        </form>
+      </div>
+      <div className="grid4 stats">
+        <StatCard
+          label="Active groups"
+          value={o.filter(isGroupLive).length}
+          icon="users"
+          tone="emerald"
+          sub={`${o.length} total joined`}
+        />
+        <StatCard
+          label="Approved savings (est.)"
+          value={formatPrice(l)}
+          icon="tag"
+          tone="gold"
+          sub="vs regular price"
+        />
+        <StatCard
+          label="Saved properties"
+          value={t.favs.length}
+          icon="heart"
+          tone="navy"
+          sub={`${t.compare.length} in compare`}
+        />
+        <StatCard
+          label="Upcoming visits"
+          value={m.length}
+          icon="cal"
+          tone="blue"
+          sub={m[0] ? formatDate(m[0].date) : 'None scheduled'}
+        />
+      </div>
+      <div className="dash-grid">
+        <div className="stack24">
+          <Card>
+            <SectionHead
+              title="My group buying progress"
+              action={
+                <Button
+                  v="ghost"
+                  size="sm"
+                  iconR="right"
+                  onClick={() =>
+                    e('groups', {
+                      tab: 'mine',
+                    })
+                  }
+                >
+                  All my groups
+                </Button>
+              }
+            />
+            <div className="stack12">
+              {o.slice(0, 4).map((c) => {
+                let w = nextTier(c),
+                  C = sel.prop(c.propertyId);
+                return (
+                  <div
+                    key={c.id}
+                    className="mygroup"
+                    onClick={() =>
+                      e('group', {
+                        id: c.id,
+                      })
+                    }
+                  >
+                    <PropertyImage p={C} className="mygroup-img" />
+                    <div className="flex1">
+                      <div className="row between gap8 wrap">
+                        <b>{c.name}</b>
+                        <Badge>{c.status}</Badge>
+                      </div>
+                      <div className="xs muted">
+                        {c.counts.verified}
+                        {' verified of '}
+                        {maxTierTarget(c)}
+                        {' \xB7 '}
+                        {w
+                          ? `${w.n - c.counts.verified} more for ${formatPrice(w.price)}`
+                          : 'All tiers reached'}
+                      </div>
+                      <ProgressBar
+                        value={c.counts.verified}
+                        max={maxTierTarget(c)}
+                        marks={c.tiers.map((x) => x.n)}
+                        h={6}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+              {!o.length && (
+                <EmptyState
+                  icon="users"
+                  title="No groups yet"
+                  sub="Join a group to track progress here."
+                  action={<Button onClick={() => e('groups')}>Browse groups</Button>}
+                />
+              )}
+            </div>
+          </Card>
+          <div>
+            <SectionHead title="Recommended for you" sub="Based on your preferred property types" />
+            <div className={r ? 'stack16' : 'grid3'}>
+              {h.map((c) => (
+                <PropertyCard key={c.id} p={c} go={e} />
+              ))}
+            </div>
+          </div>
+          <div>
+            <SectionHead title="Recently viewed" />
+            <div className="hscroll">
+              {t.recent
+                .map((c) => sel.prop(c))
+                .filter(Boolean)
+                .map((c) => (
+                  <div
+                    key={c.id}
+                    className="mini-prop"
+                    onClick={() =>
+                      e('property', {
+                        id: c.id,
+                      })
+                    }
+                  >
+                    <PropertyImage p={c} />
+                    <b>{c.title}</b>
+                    <span className="xs muted">
+                      {formatPrice(c.price)}
+                      {' \xB7 '}
+                      {c.locality}
+                    </span>
+                  </div>
+                ))}
+            </div>
+          </div>
+        </div>
+        <div className="stack24">
+          <Card>
+            <SectionHead
+              title="Upcoming site visits"
+              action={
+                <Button v="ghost" size="sm" onClick={() => e('visits')}>
+                  Manage
+                </Button>
+              }
+            />
+            {m.length ? (
+              m.map((c) => {
+                let w = sel.prop(c.propertyId);
+                return (
+                  <div key={c.id} className="visit-row">
+                    <div className="date-box">
+                      <b>{new Date(c.date).getDate()}</b>
+                      <span>
+                        {new Date(c.date).toLocaleString('en', {
+                          month: 'short',
+                        })}
+                      </span>
+                    </div>
+                    <div className="flex1">
+                      <b className="small">{sel.proj(w.projectId).name}</b>
+                      <div className="xs muted">
+                        {c.slot}
+                        {' \xB7 '}
+                        {w.locality}
+                      </div>
+                    </div>
+                    <Badge>{c.status}</Badge>
+                  </div>
+                );
+              })
+            ) : (
+              <EmptyState icon="cal" title="No visits" />
+            )}
+          </Card>
+          <Card>
+            <SectionHead
+              title="Favourites"
+              action={
+                <Button v="ghost" size="sm" onClick={() => e('saved')}>
+                  View all
+                </Button>
+              }
+            />
+            {t.favs.slice(0, 3).map((c) => {
+              let w = sel.prop(c);
+              return (
+                <div
+                  key={c}
+                  className="fav-row"
+                  onClick={() =>
+                    e('property', {
+                      id: c,
+                    })
+                  }
+                >
+                  <PropertyImage p={w} className="fav-img" />
+                  <div className="flex1">
+                    <b className="small">{w.title}</b>
+                    <div className="xs muted">
+                      {w.locality}
+                      {' \xB7 '}
+                      {formatPrice(w.price)}
+                    </div>
+                  </div>
+                  <Icon n="right" s={16} />
+                </div>
+              );
+            })}
+            {!t.favs.length && <EmptyState icon="heart" title="No saved properties" />}
+          </Card>
+          <Card>
+            <SectionHead
+              title="Recent notifications"
+              action={
+                <Button v="ghost" size="sm" onClick={() => e('notifications')}>
+                  All
+                </Button>
+              }
+            />
+            {t.notifs.buyer.slice(0, 4).map((c) => (
+              <div
+                key={c.id}
+                className={cx('notif-mini', !c.read && 'unread')}
+                onClick={() =>
+                  e(
+                    c.to[0],
+                    c.to[1]
+                      ? {
+                          id: c.to[1],
+                        }
+                      : void 0,
+                  )
+                }
+              >
+                <Icon n={c.icon} s={16} />
+                <div>
+                  <b className="small">{c.title}</b>
+                  <div className="xs muted">{c.when}</div>
+                </div>
+              </div>
+            ))}
+          </Card>
+        </div>
+      </div>
+    </div>
+  );
+}
+const EMPTY_FILTERS = {
+  text: '',
+  city: '',
+  locality: '',
+  category: '',
+  config: '',
+  minBudget: '',
+  maxBudget: '',
+  minArea: '',
+  minPlot: '',
+  beds: '',
+  baths: '',
+  status: '',
+  possession: '',
+  builder: '',
+  rera: false,
+  amenities: [],
+  group: false,
+  minInterested: '',
+  maxGroupMin: '',
+};
+export function ExplorePage({ go: e, params }) {
+  let { s: n, sel } = useApp(),
+    a = useIsMobile(),
+    [i, s] = useState({
+      ...EMPTY_FILTERS,
+      ...((params == null ? void 0 : params.filters) || {}),
+    }),
+    [o, l] = useState('grid'),
+    [m, h] = useState('relevance'),
+    [c, w] = useState(false),
+    [C, x] = useState(false);
+  useEffect(() => {
+    x(true);
+    let g = setTimeout(() => x(false), 280);
+    return () => clearTimeout(g);
+  }, [i, m]);
+  let p = useMemo(() => {
+      let g = sel.publicProps().filter((S) => {
+        var z;
+        let I = S.groupId && sel.group(S.groupId),
+          R = sel.proj(S.projectId),
+          M = sel.builder(S.builderId);
+        if (
+          (i.text &&
+            !`${S.title} ${S.locality} ${S.city} ${R.name} ${M.name}`
+              .toLowerCase()
+              .includes(i.text.toLowerCase())) ||
+          (i.city && S.city !== i.city) ||
+          (i.locality && S.locality !== i.locality) ||
+          (i.category && S.category !== i.category) ||
+          (i.config && !S.config.startsWith(i.config)) ||
+          (i.minBudget && S.price < +i.minBudget) ||
+          (i.maxBudget && S.price > +i.maxBudget) ||
+          (i.minArea && S.area < +i.minArea) ||
+          (i.minPlot && (S.plotArea || 0) < +i.minPlot) ||
+          (i.beds && (S.beds || 0) < +i.beds) ||
+          (i.baths && (S.baths || 0) < +i.baths) ||
+          (i.status && S.status !== i.status) ||
+          (i.possession && S.possession > i.possession) ||
+          (i.builder && S.builderId !== i.builder) ||
+          (i.rera && (!R.rera || R.rera.startsWith('N/A'))) ||
+          (i.amenities.length && !i.amenities.every((q) => R.amenities.includes(q)))
+        )
+          return false;
+        let U = I && isGroupLive(I);
+        return !(
+          (i.group && !U) ||
+          (i.minInterested && (!U || I.counts.interested < +i.minInterested)) ||
+          (i.maxGroupMin && (!U || ((z = I.tiers[0]) == null ? void 0 : z.n) > +i.maxGroupMin))
+        );
+      });
+      return (
+        m === 'low' && g.sort((S, I) => S.price - I.price),
+        m === 'high' && g.sort((S, I) => I.price - S.price),
+        m === 'sqft' && g.sort((S, I) => S.price / S.area - I.price / I.area),
+        m === 'group' &&
+          g.sort(
+            (S, I) =>
+              (I.groupId ? sel.group(I.groupId).counts.interested : 0) -
+              (S.groupId ? sel.group(S.groupId).counts.interested : 0),
+          ),
+        g
+      );
+    }, [i, m, n.properties, n.groups]),
+    N = (g, S) =>
+      s((I) => ({
+        ...I,
+        [g]: S,
+        ...(g === 'city'
+          ? {
+              locality: '',
+            }
+          : {}),
+      })),
+    f = Object.entries(i).filter(([g, S]) => (Array.isArray(S) ? S.length : S) && g !== 'text'),
+    v = <FiltersPanel f={i} set={N} builders={n.builders} />;
+  return (
+    <div className="page">
+      <PageHead
+        go={e}
+        title="Explore properties"
+        sub={`${p.length} verified listings`}
+        crumbs={[
+          {
+            label: 'Home',
+            to: 'home',
+          },
+          {
+            label: 'Explore',
+          },
+        ]}
+      />
+      <div className="explore-bar">
+        <div className="search-input">
+          <Icon n="search" s={17} />
+          <input
+            placeholder={'Search project, locality, builder\u2026'}
+            value={i.text}
+            onChange={(g) => N('text', g.target.value)}
+          />
+          {i.text && (
+            <button onClick={() => N('text', '')} aria-label="Clear">
+              <Icon n="x" s={15} />
+            </button>
+          )}
+        </div>
+        {a ? (
+          <Button v="outline" icon="filter" onClick={() => w(true)}>
+            Filters{f.length ? ` (${f.length})` : ''}
+          </Button>
+        ) : (
+          <>
+            <select
+              className="input w-auto"
+              value={m}
+              onChange={(g) => h(g.target.value)}
+              aria-label="Sort"
+            >
+              <option value="relevance">Sort: Relevance</option>
+              <option value="low">Price: low to high</option>
+              <option value="high">Price: high to low</option>
+              <option value="sqft">Price per sq ft</option>
+              <option value="group">Most group interest</option>
+            </select>
+            <div className="seg">
+              <button
+                className={o === 'grid' ? 'on' : ''}
+                onClick={() => l('grid')}
+                aria-label="Grid view"
+              >
+                <Icon n="grid" s={16} />
+              </button>
+              <button
+                className={o === 'list' ? 'on' : ''}
+                onClick={() => l('list')}
+                aria-label="List view"
+              >
+                <Icon n="list" s={16} />
+              </button>
+            </div>
+            {n.compare.length > 0 && (
+              <Button v="outline" icon="columns" onClick={() => e('compare')}>
+                Compare ({n.compare.length})
+              </Button>
+            )}
+          </>
+        )}
+      </div>
+      {a && (
+        <div className="hscroll chip-scroll">
+          {[
+            'Group buying',
+            'Ready to move',
+            'Apartment',
+            'Villa',
+            'Hyderabad',
+            'Under \u20B91 Cr',
+          ].map((g) => {
+            let S = {
+                'Group buying': ['group', true],
+                'Ready to move': ['status', 'Ready to move'],
+                Apartment: ['category', 'Apartment'],
+                Villa: ['category', 'Villa'],
+                Hyderabad: ['city', 'Hyderabad'],
+                'Under \u20B91 Cr': ['maxBudget', '10000000'],
+              }[g],
+              I = i[S[0]] === S[1];
+            return (
+              <button
+                key={g}
+                className={cx('chip', I && 'on')}
+                onClick={() => N(S[0], I ? (S[0] === 'group' ? false : '') : S[1])}
+              >
+                {g}
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {f.length > 0 && (
+        <div className="active-filters">
+          {f.map(([g, S]) => (
+            <button
+              key={g}
+              className="chip on"
+              onClick={() => N(g, Array.isArray(S) ? [] : typeof S == 'boolean' ? false : '')}
+            >
+              {describeFilters(g, S, n)}
+              <Icon n="x" s={12} />
+            </button>
+          ))}
+          <button
+            className="link small"
+            onClick={() =>
+              s({
+                ...EMPTY_FILTERS,
+              })
+            }
+          >
+            Clear all
+          </button>
+        </div>
+      )}
+      <div className={cx('explore', a && 'explore-m')}>
+        {!a && <aside className="filters card card-pad">{v}</aside>}
+        <div className="flex1">
+          {C ? (
+            <div className={o === 'grid' && !a ? 'grid3' : 'stack16'}>
+              {[1, 2, 3].map((g) => (
+                <div key={g} className="pcard">
+                  <Skeleton h={180} r={0} />
+                  <div className="pcard-body stack8">
+                    <Skeleton w="40%" />
+                    <Skeleton h={20} />
+                    <Skeleton w="70%" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : p.length ? (
+            <div className={o === 'grid' || a ? (a ? 'stack16' : 'grid3') : 'stack16'}>
+              {p.map((g) => (
+                <PropertyCard key={g.id} p={g} go={e} list={o === 'list' && !a} />
+              ))}
+            </div>
+          ) : (
+            <EmptyState
+              icon="search"
+              title="No properties match these filters"
+              sub="Try widening your budget or removing a filter."
+              action={
+                <Button
+                  v="outline"
+                  onClick={() =>
+                    s({
+                      ...EMPTY_FILTERS,
+                    })
+                  }
+                >
+                  Reset filters
+                </Button>
+              }
+            />
+          )}
+        </div>
+      </div>
+      {a && n.compare.length > 0 && (
+        <button className="fab" onClick={() => e('compare')}>
+          <Icon n="columns" s={18} />
+          {'Compare '}
+          {n.compare.length}
+        </button>
+      )}
+      <Modal
+        open={c}
+        onClose={() => w(false)}
+        title="Filters"
+        footer={
+          <>
+            <Button
+              v="ghost"
+              onClick={() =>
+                s({
+                  ...EMPTY_FILTERS,
+                })
+              }
+            >
+              Reset
+            </Button>
+            <Button onClick={() => w(false)}>
+              {'Show '}
+              {p.length}
+              {' results'}
+            </Button>
+          </>
+        }
+      >
+        <Select
+          label="Sort by"
+          value={m}
+          onChange={(g) => h(g.target.value)}
+          options={[
+            {
+              value: 'relevance',
+              label: 'Relevance',
+            },
+            {
+              value: 'low',
+              label: 'Price: low to high',
+            },
+            {
+              value: 'high',
+              label: 'Price: high to low',
+            },
+            {
+              value: 'sqft',
+              label: 'Price per sq ft',
+            },
+            {
+              value: 'group',
+              label: 'Most group interest',
+            },
+          ]}
+        />
+        {v}
+      </Modal>
+    </div>
+  );
+}
+const describeFilters = (e, t, n) => {
+  var r;
+  return (
+    {
+      city: t,
+      locality: t,
+      category: t,
+      config: t,
+      status: t,
+      minBudget: 'Min ' + formatPrice(+t),
+      maxBudget: 'Max ' + formatPrice(+t),
+      minArea: '\u2265 ' + t + ' sq ft',
+      minPlot: 'Plot \u2265 ' + t,
+      beds: t + '+ beds',
+      baths: t + '+ baths',
+      possession: 'By ' + t,
+      builder: (r = n.builders.find((a) => a.id === t)) == null ? void 0 : r.name,
+      rera: 'RERA registered',
+      amenities: t.length + ' amenities',
+      group: 'Group buying',
+      minInterested: t + '+ interested',
+      maxGroupMin: 'Min group \u2264 ' + t,
+    }[e] || e
+  );
+};
+function FiltersPanel({ f, set, builders }) {
+  let [r, a] = useState(false);
+  return (
+    <div className="stack16 filt">
+      <div className="filt-head">
+        <b>Filters</b>
+      </div>
+      <Toggle on={f.group} onChange={(i) => set('group', i)} label="Group buying available" />
+      <Select
+        label="City"
+        value={f.city}
+        onChange={(i) => set('city', i.target.value)}
+        options={[
+          {
+            value: '',
+            label: 'All cities',
+          },
+          ...CITIES,
+        ]}
+      />
+      {f.city && (
+        <Select
+          label="Locality"
+          value={f.locality}
+          onChange={(i) => set('locality', i.target.value)}
+          options={[
+            {
+              value: '',
+              label: 'All localities',
+            },
+            ...(LOCALITIES[f.city] || []),
+          ]}
+        />
+      )}
+      <Select
+        label="Property category"
+        value={f.category}
+        onChange={(i) => set('category', i.target.value)}
+        options={[
+          {
+            value: '',
+            label: 'All categories',
+          },
+          ...CATEGORIES.map((i) => i.id),
+        ]}
+      />
+      <Field label="Configuration">
+        <Chips
+          options={['1 BHK', '2 BHK', '3 BHK', '4 BHK']}
+          value={f.config}
+          onChange={(i) => set('config', i)}
+        />
+      </Field>
+      <div className="row gap8">
+        <Select
+          label="Min budget"
+          value={f.minBudget}
+          onChange={(i) => set('minBudget', i.target.value)}
+          options={[
+            {
+              value: '',
+              label: 'No min',
+            },
+            {
+              value: '3000000',
+              label: '\u20B930 L',
+            },
+            {
+              value: '5000000',
+              label: '\u20B950 L',
+            },
+            {
+              value: '8000000',
+              label: '\u20B980 L',
+            },
+            {
+              value: '10000000',
+              label: '\u20B91 Cr',
+            },
+          ]}
+        />
+        <Select
+          label="Max budget"
+          value={f.maxBudget}
+          onChange={(i) => set('maxBudget', i.target.value)}
+          options={[
+            {
+              value: '',
+              label: 'No max',
+            },
+            {
+              value: '5000000',
+              label: '\u20B950 L',
+            },
+            {
+              value: '10000000',
+              label: '\u20B91 Cr',
+            },
+            {
+              value: '15000000',
+              label: '\u20B91.5 Cr',
+            },
+            {
+              value: '30000000',
+              label: '\u20B93 Cr',
+            },
+          ]}
+        />
+      </div>
+      <Field label="Possession status">
+        <Chips
+          options={['Ready to move', 'Under construction']}
+          value={f.status}
+          onChange={(i) => set('status', i)}
+        />
+      </Field>
+      <Field label="Bedrooms">
+        <Chips
+          options={[
+            {
+              value: '1',
+              label: '1+',
+            },
+            {
+              value: '2',
+              label: '2+',
+            },
+            {
+              value: '3',
+              label: '3+',
+            },
+            {
+              value: '4',
+              label: '4+',
+            },
+          ]}
+          value={f.beds}
+          onChange={(i) => set('beds', i)}
+        />
+      </Field>
+      <label className="check">
+        <input type="checkbox" checked={f.rera} onChange={(i) => set('rera', i.target.checked)} />
+        {' RERA registered only'}
+      </label>
+      <button className="link small" onClick={() => a(!r)}>
+        {r ? 'Fewer filters' : 'More filters'}
+      </button>
+      {r && (
+        <div className="stack16">
+          <Field label="Bathrooms">
+            <Chips
+              options={[
+                {
+                  value: '2',
+                  label: '2+',
+                },
+                {
+                  value: '3',
+                  label: '3+',
+                },
+                {
+                  value: '4',
+                  label: '4+',
+                },
+              ]}
+              value={f.baths}
+              onChange={(i) => set('baths', i)}
+            />
+          </Field>
+          <Input
+            label="Min built-up area (sq ft)"
+            inputMode="numeric"
+            value={f.minArea}
+            onChange={(i) => set('minArea', i.target.value.replace(/\D/g, ''))}
+          />
+          <Input
+            label="Min plot area (sq ft)"
+            inputMode="numeric"
+            value={f.minPlot}
+            onChange={(i) => set('minPlot', i.target.value.replace(/\D/g, ''))}
+          />
+          <Select
+            label="Possession by"
+            value={f.possession}
+            onChange={(i) => set('possession', i.target.value)}
+            options={[
+              {
+                value: '',
+                label: 'Any time',
+              },
+              {
+                value: '2026-12',
+                label: 'Dec 2026',
+              },
+              {
+                value: '2027-06',
+                label: 'Jun 2027',
+              },
+              {
+                value: '2027-12',
+                label: 'Dec 2027',
+              },
+              {
+                value: '2028-12',
+                label: 'Dec 2028',
+              },
+            ]}
+          />
+          <Select
+            label="Builder"
+            value={f.builder}
+            onChange={(i) => set('builder', i.target.value)}
+            options={[
+              {
+                value: '',
+                label: 'All builders',
+              },
+              ...builders
+                .filter((i) => i.verification === 'Approved')
+                .map((i) => ({
+                  value: i.id,
+                  label: i.name,
+                })),
+            ]}
+          />
+          <Field label="Amenities">
+            <Chips
+              multi={true}
+              options={AMENITIES.slice(0, 8)}
+              value={f.amenities}
+              onChange={(i) => set('amenities', i)}
+            />
+          </Field>
+          <Select
+            label="Buyers already interested"
+            value={f.minInterested}
+            onChange={(i) => set('minInterested', i.target.value)}
+            options={[
+              {
+                value: '',
+                label: 'Any',
+              },
+              {
+                value: '5',
+                label: '5+',
+              },
+              {
+                value: '10',
+                label: '10+',
+              },
+              {
+                value: '20',
+                label: '20+',
+              },
+            ]}
+          />
+          <Select
+            label="Minimum group size (first tier)"
+            value={f.maxGroupMin}
+            onChange={(i) => set('maxGroupMin', i.target.value)}
+            options={[
+              {
+                value: '',
+                label: 'Any',
+              },
+              {
+                value: '3',
+                label: '3 or fewer',
+              },
+              {
+                value: '5',
+                label: '5 or fewer',
+              },
+              {
+                value: '10',
+                label: '10 or fewer',
+              },
+            ]}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+export function PropertyDetailPage({ go: e, params }) {
+  let { s: n, a, sel } = useApp(),
+    i = useNav(),
+    s = useIsMobile(),
+    o = sel.prop(params == null ? void 0 : params.id),
+    [l, m] = useState(0),
+    [h, c] = useState(false),
+    [w, C] = useState(false),
+    [x, p] = useState(false),
+    [N, f] = useState(false);
+  if (
+    (useEffect(() => {
+      (o && a.viewed(o.id), m(0));
+    }, [params == null ? void 0 : params.id]),
+    !o)
+  )
+    return (
+      <EmptyState
+        title="Property not found"
+        action={<Button onClick={() => e('explore')}>Back to explore</Button>}
+      />
+    );
+  let v = sel.proj(o.projectId),
+    g = sel.builder(o.builderId),
+    S = o.groupId && sel.group(o.groupId),
+    I = ['ext', 'ext2', 'interior', 'pool', 'plan'].filter(
+      (D) =>
+        !(
+          ['plot', 'agri', 'farm', 'commercial-plot', 'warehouse'].includes(v.kind) &&
+          ['interior', 'plan'].includes(D)
+        ),
+    ),
+    R = n.favs.includes(o.id),
+    M = costBreakdown(S ? currentPrice(S) : o.price, o),
+    U = sel
+      .publicProps()
+      .filter((D) => D.id !== o.id && (D.category === o.category || D.city === o.city))
+      .slice(0, 3),
+    z = [
+      ['Category', o.category],
+      ['Configuration', o.config],
+      o.beds && ['Bedrooms', o.beds],
+      o.baths && ['Bathrooms', o.baths],
+      o.balcony && ['Balconies', o.balcony],
+      ['Built-up area', o.area.toLocaleString('en-IN') + ' sq ft'],
+      o.carpet && ['Carpet area', o.carpet.toLocaleString('en-IN') + ' sq ft'],
+      o.plotArea && ['Plot area', o.plotArea.toLocaleString('en-IN') + ' sq ft'],
+      o.floor != null &&
+        o.totalFloors && ['Floor', `${o.floor === 0 ? 'Ground' : o.floor} of ${o.totalFloors}`],
+      ['Facing', o.facing],
+      ['Parking', o.parking],
+      ['Furnishing', o.furnishing],
+      o.survey && ['Survey no.', o.survey],
+      o.landClass && ['Land classification', o.landClass],
+      o.road && ['Road access', o.road],
+      o.usage && ['Usage', o.usage],
+      ['Status', o.status],
+      ['Possession', o.possession],
+      ['Available inventory', o.inventory + ' units'],
+    ].filter(Boolean),
+    q = I[l],
+    re = () =>
+      i.requireBuyer(
+        () =>
+          S && n.joined[S.id]
+            ? e('group', {
+                id: S.id,
+              })
+            : S
+              ? c(true)
+              : e('create-group', {
+                  propertyId: o.id,
+                }),
+        'Sign in to join group buying',
+      ),
+    Re = (
+      <>
+        <Button v="emerald" block={true} icon="users" onClick={re}>
+          {S ? (n.joined[S.id] ? 'View my group' : 'Join Group Buying') : 'Start a group'}
+        </Button>
+        <Button
+          v="outline"
+          block={true}
+          icon="cal"
+          onClick={() => i.requireBuyer(() => C(true), 'Sign in to schedule a site visit')}
+        >
+          Schedule Site Visit
+        </Button>
+        <div className="row gap8">
+          <Button
+            v="ghost"
+            className="flex1"
+            icon="chat"
+            onClick={() => i.requireBuyer(() => p(true), 'Sign in to contact the builder')}
+          >
+            Contact Builder
+          </Button>
+          <Button v="ghost" className="flex1" icon="heart" onClick={() => a.toggleFav(o.id)}>
+            {R ? 'Saved' : 'Save'}
+          </Button>
+        </div>
+      </>
+    );
+  return (
+    <div className={cx('page', s && 'has-sticky')}>
+      <PageHead
+        go={e}
+        title={s ? null : o.title}
+        crumbs={[
+          {
+            label: 'Explore',
+            to: 'explore',
+          },
+          {
+            label: o.city,
+            to: 'explore',
+            params: {
+              filters: {
+                city: o.city,
+              },
+            },
+          },
+          {
+            label: v.name,
+          },
+        ]}
+      />
+      <div className={cx('gallery', s && 'gallery-m')}>
+        <div className="gallery-main">
+          {N ? (
+            <div className="video-sim">
+              <Icon n="video" s={36} />
+              <b>Project walkthrough video</b>
+              <span className="xs">Video playback is simulated in this prototype.</span>
+              <Button v="glass" size="sm" onClick={() => f(false)}>
+                Close video
+              </Button>
+            </div>
+          ) : (
+            <PropertyArt
+              kind={v.kind}
+              seed={o.seed + (q === 'ext2' ? 7 : 0)}
+              sky={q === 'ext2' ? 'dusk' : o.sky}
+              view={q === 'ext2' ? 'ext' : q}
+              label={o.title}
+            />
+          )}
+          {s && (
+            <>
+              <IconButton
+                n="heart"
+                active={R}
+                label="Save"
+                className="gal-fav"
+                onClick={() => a.toggleFav(o.id)}
+              />
+              <span className="gal-count">
+                {l + 1}/{I.length}
+              </span>
+            </>
+          )}
+          {!N && (
+            <>
+              <button
+                className="gal-nav l"
+                aria-label="Previous image"
+                onClick={() => m((l - 1 + I.length) % I.length)}
+              >
+                <Icon n="left" />
+              </button>
+              <button
+                className="gal-nav r"
+                aria-label="Next image"
+                onClick={() => m((l + 1) % I.length)}
+              >
+                <Icon n="right" />
+              </button>
+            </>
+          )}
+        </div>
+        {s ? (
+          <div className="dots">
+            {I.map((D, Be) => (
+              <span key={Be} className={Be === l ? 'on' : ''} onClick={() => m(Be)} />
+            ))}
+            <button className="chip" onClick={() => f(true)}>
+              <Icon n="play" s={12} />
+              Video
+            </button>
+          </div>
+        ) : (
+          <div className="gallery-thumbs">
+            {I.slice(1, 4).map((D, Be) => (
+              <div
+                key={D}
+                className={cx('gthumb', l === Be + 1 && 'on')}
+                onClick={() => {
+                  (f(false), m(Be + 1));
+                }}
+              >
+                <PropertyArt
+                  kind={v.kind}
+                  seed={o.seed + (D === 'ext2' ? 7 : 0)}
+                  sky={D === 'ext2' ? 'dusk' : o.sky}
+                  view={D === 'ext2' ? 'ext' : D}
+                />
+                <span>
+                  {
+                    {
+                      ext2: 'Exterior \xB7 dusk',
+                      interior: 'Interiors',
+                      pool: 'Amenities',
+                      plan: 'Floor plan',
+                    }[D]
+                  }
+                </span>
+              </div>
+            ))}
+            <div className="gthumb gvideo" onClick={() => f(true)}>
+              <PropertyArt kind={v.kind} seed={o.seed + 3} sky="night" />
+              <span className="play">
+                <Icon n="play" s={20} fill="#fff" c="#fff" />
+              </span>
+              <span>Video tour</span>
+            </div>
+          </div>
+        )}
+      </div>
+      <div className="detail-grid">
+        <div className="stack24 minw0">
+          <div>
+            <div className="row gap8 wrap">
+              <Badge>{o.status}</Badge>
+              {!v.rera.startsWith('N/A') && (
+                <Badge tone="emerald" icon="shieldok">
+                  RERA registered
+                </Badge>
+              )}
+              {g.verification === 'Approved' && (
+                <Badge tone="navy" icon="shieldok">
+                  Verified builder
+                </Badge>
+              )}
+              {S && isGroupLive(S) && (
+                <Badge tone="emerald" icon="users">
+                  Group buying live
+                </Badge>
+              )}
+            </div>
+            {s && <h1 className="m-title">{o.title}</h1>}
+            <div className="muted row gap4 mt8">
+              <Icon n="pin" s={15} />
+              {v.name}
+              {', '}
+              {v.address}
+            </div>
+            <div className="price-row">
+              <div>
+                <span className="xs muted">Regular selling price</span>
+                <div className="price-lg">{formatINR(o.price)}</div>
+                <span className="xs muted">
+                  {formatINR(Math.round(o.price / o.area))}
+                  {' per sq ft \xB7 excl. charges & taxes'}
+                </span>
+              </div>
+              {S && S.tiers.length > 0 && (
+                <div className="group-price-pill">
+                  <span className="xs">Group price from</span>
+                  <b>{formatPrice(S.tiers[S.tiers.length - 1].price)}</b>
+                  <span className="xs">
+                    {'at '}
+                    {maxTierTarget(S)}
+                    {' verified buyers \xB7 estimate'}
+                  </span>
+                </div>
+              )}
+            </div>
+            <div className="key-specs">
+              {o.beds ? (
+                <div>
+                  <Icon n="bed" />
+                  <b>{o.beds}</b>
+                  <span>Beds</span>
+                </div>
+              ) : null}
+              {o.baths ? (
+                <div>
+                  <Icon n="bath" />
+                  <b>{o.baths}</b>
+                  <span>Baths</span>
+                </div>
+              ) : null}
+              <div>
+                <Icon n="area" />
+                <b>{o.area.toLocaleString('en-IN')}</b>
+                <span>sq ft</span>
+              </div>
+              <div>
+                <Icon n="key" />
+                <b>{o.possession}</b>
+                <span>Possession</span>
+              </div>
+              <div>
+                <Icon n="layers" />
+                <b>{o.inventory}</b>
+                <span>Units left</span>
+              </div>
+            </div>
+          </div>
+          {S && (
+            <Card className="group-panel">
+              <div className="row between wrap gap8">
+                <div>
+                  <span className="eyebrow">Group buying</span>
+                  <h3>{S.name}</h3>
+                </div>
+                <Badge>{S.status}</Badge>
+              </div>
+              <GroupCounts c={S.counts} small={true} />
+              <div className="mt12">
+                <ProgressBar
+                  value={S.counts.verified}
+                  max={maxTierTarget(S)}
+                  marks={S.tiers.map((D) => D.n)}
+                  h={10}
+                />
+              </div>
+              <TierLadder g={S} preview={true} />
+              <div className="row gap8 wrap mt12">
+                <Button v="emerald" onClick={re}>
+                  {n.joined[S.id] ? 'View my group' : 'Join this group'}
+                </Button>
+                <Button
+                  v="outline"
+                  onClick={() =>
+                    e('group', {
+                      id: S.id,
+                    })
+                  }
+                >
+                  Group details
+                </Button>
+                <span className="xs muted">
+                  {'Closes '}
+                  {formatDate(S.closing)}
+                  {' \xB7 Joining is non-binding'}
+                </span>
+              </div>
+            </Card>
+          )}
+          <Card>
+            <h3>About this property</h3>
+            <p className="muted">
+              {o.desc} {v.desc}
+            </p>
+          </Card>
+          <Card>
+            <h3>Specifications</h3>
+            <div className="spec-grid">
+              {z.map(([D, Be]) => (
+                <div key={D}>
+                  <span className="xs muted">{D}</span>
+                  <b className="small">{Be}</b>
+                </div>
+              ))}
+            </div>
+          </Card>
+          <Card>
+            <h3>Price breakdown</h3>
+            <p className="xs muted">
+              {S && approvedTierIndex(S) >= 0
+                ? 'Based on the current builder-approved group price.'
+                : 'Based on the regular price.'}
+              {
+                ' Illustrative \u2014 rates for GST, stamp duty and registration vary by state and transaction. Verify with the builder.'
+              }
+            </p>
+            <div className="breakdown">
+              {[
+                ['Base price', M.base],
+                ['Additional charges (parking, club, infra \u2014 est.)', M.charges],
+                [
+                  `GST (${(M.gstRate * 100).toFixed(0)}%${M.gstRate ? ', under construction' : ', ready to move'} \u2014 est.)`,
+                  M.gst,
+                ],
+                ['Stamp duty & registration (\u22487%, varies by state)', M.stamp],
+              ].map(([D, Be]) => (
+                <div key={D} className="row between">
+                  <span className="muted small">{D}</span>
+                  <span>{formatINR(Be)}</span>
+                </div>
+              ))}
+              <div className="row between total">
+                <b>Estimated total cost</b>
+                <b>{formatINR(M.total)}</b>
+              </div>
+            </div>
+          </Card>
+          <Card>
+            <h3>Amenities</h3>
+            <div className="amen-grid">
+              {v.amenities.map((D) => (
+                <span key={D}>
+                  <Icon n="check" s={14} c="var(--emerald)" />
+                  {D}
+                </span>
+              ))}
+            </div>
+          </Card>
+          <Card>
+            <h3>Location</h3>
+            <FloorPlanArt label={`${o.locality}, ${o.city}`} seed={o.seed} />
+            <div className="near-grid">
+              {[
+                ['School', '1.2 km'],
+                ['Hospital', '2.4 km'],
+                ['Metro / bus', '3.1 km'],
+                ['IT hub', '4.5 km'],
+                ['Airport', '28 km'],
+                ['Mall', '2.8 km'],
+              ].map(([D, Be]) => (
+                <div key={D}>
+                  <span className="xs muted">{D}</span>
+                  <b className="small">{Be}</b>
+                </div>
+              ))}
+            </div>
+            <p className="xs muted">Distances are approximate sample values.</p>
+          </Card>
+          <Card>
+            <h3>{'Builder & RERA'}</h3>
+            <div className="row gap12 mt8">
+              <Avatar name={g.name} size={48} tone={g.logoTone} />
+              <div className="flex1">
+                <b>{g.name}</b>
+                <div className="xs muted">
+                  {'Since '}
+                  {g.since}
+                  {' \xB7 '}
+                  {g.projectsDelivered}
+                  {' projects delivered \xB7 '}
+                  {g.city}
+                </div>
+              </div>
+              <Badge>{g.verification === 'Approved' ? 'Verified' : g.verification}</Badge>
+            </div>
+            <div className="spec-grid mt16">
+              <div>
+                <span className="xs muted">RERA no. (sample)</span>
+                <b className="small">{v.rera}</b>
+              </div>
+              <div>
+                <span className="xs muted">Total units</span>
+                <b className="small">{v.totalUnits}</b>
+              </div>
+              <div>
+                <span className="xs muted">Available units</span>
+                <b className="small">{v.availableUnits}</b>
+              </div>
+              <div>
+                <span className="xs muted">Construction</span>
+                <b className="small">{v.construction}</b>
+              </div>
+            </div>
+            <p className="xs muted mt8">
+              Verify RERA details on your state's official RERA portal. GROUPBUY does not guarantee
+              title or construction quality.
+            </p>
+          </Card>
+          <div>
+            <SectionHead title="Similar properties" />
+            <div className={s ? 'stack16' : 'grid3'}>
+              {U.map((D) => (
+                <PropertyCard key={D.id} p={D} go={e} />
+              ))}
+            </div>
+          </div>
+        </div>
+        {!s && (
+          <aside className="sticky-actions">
+            <Card>
+              <div className="xs muted">Starting from</div>
+              <div className="price-lg">
+                {formatPrice(S && approvedTierIndex(S) >= 0 ? currentPrice(S) : o.price)}
+              </div>
+              {S && approvedTierIndex(S) >= 0 && (
+                <div className="xs text-emerald mb12">
+                  {'Builder-approved group price \xB7 regular '}
+                  {formatPrice(o.price)}
+                </div>
+              )}
+              <div className="stack8">{Re}</div>
+              <button className="link small mt12" onClick={() => a.toggleCompare(o.id)}>
+                {n.compare.includes(o.id) ? '\u2713 Added to compare' : '+ Add to compare'}
+              </button>
+            </Card>
+            <Notice tone="info">
+              Joining a group is free and non-binding. No payment is collected to join.
+            </Notice>
+          </aside>
+        )}
+      </div>
+      {s && (
+        <div className="sticky-cta">
+          <div>
+            <span className="xs muted">{S ? 'Group from' : 'Price'}</span>
+            <b>{formatPrice(S && S.tiers.length ? S.tiers[S.tiers.length - 1].price : o.price)}</b>
+          </div>
+          <IconButton
+            n="cal"
+            label="Schedule visit"
+            onClick={() => i.requireBuyer(() => C(true))}
+          />
+          <IconButton
+            n="chat"
+            label="Contact builder"
+            onClick={() => i.requireBuyer(() => p(true))}
+          />
+          <Button v="emerald" onClick={re}>
+            {S ? (n.joined[S.id] ? 'My group' : 'Join group') : 'Start group'}
+          </Button>
+        </div>
+      )}
+      {S && <JoinGroupModal open={h} onClose={() => c(false)} g={S} go={e} />}
+      <SiteVisitModal open={w} onClose={() => C(false)} propertyId={o.id} />
+      <ContactBuilderModal open={x} onClose={() => p(false)} p={o} />
+    </div>
+  );
+}
+const FloorPlanArt = ({ label, seed = 1 }) => (
+  <div className="map">
+    <svg viewBox="0 0 400 200" preserveAspectRatio="xMidYMid slice" width="100%" height="100%">
+      <rect width="400" height="200" fill="#EEF1F4" />
+      <path
+        d={`M0 ${120 + (seed % 20)} C120 ${90 + (seed % 30)} 220 160 400 ${110 + (seed % 15)}`}
+        stroke="#fff"
+        strokeWidth="14"
+        fill="none"
+      />
+      <path d="M150 0 L190 200" stroke="#fff" strokeWidth="10" />
+      <path d="M0 40 L400 70" stroke="#fff" strokeWidth="6" />
+      <ellipse cx={300 - (seed % 60)} cy="45" rx="45" ry="22" fill="#CFE3F0" />
+      <rect x="40" y="140" width="70" height="40" rx="6" fill="#DDE8DA" />
+      <rect x="250" y="130" width="60" height="45" rx="6" fill="#DDE8DA" />
+      <g transform="translate(200 95)">
+        <circle r="26" fill="#0E9F6E" opacity=".15" />
+        <path
+          d="M0 8 C-10 -4 -12 -10 -12 -14 A12 12 0 0 1 12 -14 C12 -10 10 -4 0 8Z"
+          fill="#0B1F3A"
+          transform="translate(0 -6)"
+        />
+        <circle cy="-20" r="4" fill="#fff" />
+      </g>
+    </svg>
+    <span className="map-label">
+      <Icon n="pin" s={13} />
+      {label}
+    </span>
+    <span className="map-note">Map preview (illustrative)</span>
+  </div>
+);
+function SiteVisitModal({ open: e, onClose: t, propertyId, reschedule }) {
+  let { s: a, a: i, sel } = useApp(),
+    [o, l] = useState(propertyId || a.favs[0] || 'p1'),
+    [m, h] = useState(''),
+    [c, w] = useState(''),
+    [C, x] = useState(false);
+  useEffect(() => {
+    e && (x(false), h(''), w(''), propertyId && l(propertyId));
+  }, [e]);
+  let p = Array.from(
+      {
+        length: 10,
+      },
+      (g, S) => {
+        let I = new Date('2026-11-23');
+        return (I.setDate(I.getDate() + S), I.toISOString().slice(0, 10));
+      },
+    ),
+    N = {
+      '2026-11-28': ['12:00 PM'],
+      '2026-11-29': ['11:30 AM', '04:00 PM'],
+    },
+    f = ['10:30 AM', '11:30 AM', '12:00 PM', '03:00 PM', '04:00 PM', '05:00 PM'];
+  return (
+    <Modal
+      open={e}
+      onClose={t}
+      title={reschedule ? 'Reschedule site visit' : 'Schedule a site visit'}
+      footer={
+        C ? (
+          <Button onClick={t}>Done</Button>
+        ) : (
+          <>
+            <Button v="ghost" onClick={t}>
+              Cancel
+            </Button>
+            <Button
+              disabled={!m || !c}
+              onClick={() => {
+                (reschedule
+                  ? i.setVisit(reschedule, {
+                      date: m,
+                      slot: c,
+                      status: 'Rescheduled',
+                    })
+                  : i.requestVisit(o, m, c),
+                  x(true));
+              }}
+            >
+              {reschedule ? 'Confirm new slot' : 'Request visit'}
+            </Button>
+          </>
+        )
+      }
+    >
+      {C ? (
+        <div className="success-block">
+          <span className="success-ic">
+            <Icon n="check" s={28} w={2.4} />
+          </span>
+          <h3>{reschedule ? 'Visit rescheduled' : 'Visit requested'}</h3>
+          <p className="muted">
+            {formatDate(m)}
+            {' at '}
+            {c}. The builder will confirm the slot; you'll get a notification.
+          </p>
+        </div>
+      ) : (
+        <div className="stack16">
+          {!propertyId && !reschedule && (
+            <Select
+              label="Property"
+              value={o}
+              onChange={(g) => l(g.target.value)}
+              options={sel.publicProps().map((g) => ({
+                value: g.id,
+                label: `${g.title} \u2014 ${sel.proj(g.projectId).name}`,
+              }))}
+            />
+          )}
+          <Field label="Preferred date">
+            <div className="date-strip">
+              {p.map((g) => {
+                let S = new Date(g),
+                  I = S.getDay() === 0;
+                return (
+                  <button
+                    key={g}
+                    disabled={I}
+                    className={cx('date-pill', m === g && 'on')}
+                    onClick={() => {
+                      (h(g), w(''));
+                    }}
+                  >
+                    <span>
+                      {S.toLocaleString('en', {
+                        weekday: 'short',
+                      })}
+                    </span>
+                    <b>{S.getDate()}</b>
+                    <span>
+                      {S.toLocaleString('en', {
+                        month: 'short',
+                      })}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            <span className="field-hint">Sundays unavailable for this project.</span>
+          </Field>
+          {m && (
+            <Field label="Available time slots">
+              <div className="slot-grid">
+                {f.map((g) => {
+                  let S = (N[m] || []).includes(g);
+                  return (
+                    <button
+                      key={g}
+                      disabled={S}
+                      className={cx('slot', c === g && 'on')}
+                      onClick={() => w(g)}
+                    >
+                      {g}
+                      {S && <em>Booked</em>}
+                    </button>
+                  );
+                })}
+              </div>
+            </Field>
+          )}
+        </div>
+      )}
+    </Modal>
+  );
+}
+function ContactBuilderModal({ open: e, onClose: t, p: n }) {
+  let { a: r } = useApp(),
+    [a, i] = useState(''),
+    [s, o] = useState('');
+  return (
+    <Modal
+      open={e}
+      onClose={t}
+      title="Contact builder"
+      sub={n.title}
+      footer={
+        <>
+          <Button v="ghost" onClick={t}>
+            Cancel
+          </Button>
+          <Button
+            onClick={() => {
+              if (a.trim().length < 8) {
+                o('Please write a short message (8+ characters)');
+                return;
+              }
+              (r.enquire(n.id, a), i(''), t());
+            }}
+          >
+            Send enquiry
+          </Button>
+        </>
+      }
+    >
+      <div className="chips mb12">
+        {[
+          'Is the price negotiable?',
+          'Home-loan tie-ups?',
+          'Floor plans for other units',
+          'Expected possession timeline',
+        ].map((l) => (
+          <button
+            key={l}
+            className="chip"
+            onClick={() => {
+              (i(l), o(''));
+            }}
+          >
+            {l}
+          </button>
+        ))}
+      </div>
+      <Textarea
+        label="Your message"
+        value={a}
+        error={s}
+        onChange={(l) => {
+          (i(l.target.value), o(''));
+        }}
+      />
+      <p className="xs muted">
+        Your name and verified phone are shared with the builder only for this enquiry.
+      </p>
+    </Modal>
+  );
+}
+export function ComparePage({ go: e }) {
+  let { s: t, a: n, sel } = useApp(),
+    a = useIsMobile(),
+    i = t.compare.map(sel.prop).filter(Boolean),
+    [s, o] = useState(false);
+  if (!i.length)
+    return (
+      <div className="page">
+        <PageHead
+          go={e}
+          title="Compare properties"
+          crumbs={[
+            {
+              label: 'Explore',
+              to: 'explore',
+            },
+            {
+              label: 'Compare',
+            },
+          ]}
+        />
+        <EmptyState
+          icon="columns"
+          title="Nothing to compare yet"
+          sub="Add up to four properties from Explore."
+          action={<Button onClick={() => e('explore')}>Explore properties</Button>}
+        />
+      </div>
+    );
+  let l = [
+      ['Price', (h) => formatPrice(h.price)],
+      ['Area', (h) => h.area.toLocaleString('en-IN') + ' sq ft'],
+      ['Price / sq ft', (h) => formatINR(Math.round(h.price / h.area))],
+      ['Location', (h) => `${h.locality}, ${h.city}`],
+      ['Builder', (h) => sel.builder(h.builderId).name],
+      ['Possession', (h) => `${h.possession} \xB7 ${h.status}`],
+      ['Amenities', (h) => sel.proj(h.projectId).amenities.length + ' amenities'],
+      ['RERA', (h) => sel.proj(h.projectId).rera],
+      [
+        'Group discount (max, est.)',
+        (h) => {
+          let c = h.groupId && sel.group(h.groupId);
+          return c && c.tiers.length ? (
+            <span className="text-emerald">
+              {formatPrice(maxSaving(c))}
+              {' ('}
+              {((maxSaving(c) / c.regular) * 100).toFixed(1)}%)
+            </span>
+          ) : (
+            '\u2014'
+          );
+        },
+      ],
+      [
+        'Group progress',
+        (h) => {
+          let c = h.groupId && sel.group(h.groupId);
+          return c ? (
+            <div
+              style={{
+                minWidth: 110,
+              }}
+            >
+              <div className="xs">
+                {c.counts.verified}/{maxTierTarget(c)}
+                {' verified'}
+              </div>
+              <ProgressBar value={c.counts.verified} max={maxTierTarget(c)} h={5} />
+            </div>
+          ) : (
+            '\u2014'
+          );
+        },
+      ],
+    ],
+    m = {
+      'Price / sq ft': Math.min(...i.map((h) => h.price / h.area)),
+    };
+  return (
+    <div className="page">
+      <PageHead
+        go={e}
+        title="Compare properties"
+        sub={`${i.length} of 4 selected`}
+        crumbs={[
+          {
+            label: 'Explore',
+            to: 'explore',
+          },
+          {
+            label: 'Compare',
+          },
+        ]}
+        actions={
+          i.length < 4 && (
+            <Button v="outline" icon="plus" onClick={() => o(true)}>
+              Add property
+            </Button>
+          )
+        }
+      />
+      <div className="compare-wrap">
+        <table className="compare">
+          <thead>
+            <tr>
+              <th />
+              {i.map((h) => (
+                <th key={h.id}>
+                  <div className="cmp-head">
+                    <PropertyImage p={h} className="cmp-img" />
+                    <b
+                      onClick={() =>
+                        e('property', {
+                          id: h.id,
+                        })
+                      }
+                    >
+                      {h.title}
+                    </b>
+                    <button className="link xs" onClick={() => n.toggleCompare(h.id)}>
+                      Remove
+                    </button>
+                  </div>
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {l.map(([h, c]) => (
+              <tr key={h}>
+                <td className="cmp-l">{h}</td>
+                {i.map((w) => (
+                  <td
+                    key={w.id}
+                    className={
+                      h === 'Price / sq ft' && w.price / w.area === m[h] && i.length > 1
+                        ? 'best'
+                        : ''
+                    }
+                  >
+                    {c(w)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {a && <p className="xs muted center">Swipe the table sideways to see all columns.</p>}
+      <Modal open={s} onClose={() => o(false)} title="Add to comparison">
+        <div className="stack8">
+          {sel
+            .publicProps()
+            .filter((h) => !t.compare.includes(h.id))
+            .map((h) => (
+              <button
+                key={h.id}
+                className="acct"
+                onClick={() => {
+                  (n.toggleCompare(h.id), o(false));
+                }}
+              >
+                <PropertyImage p={h} className="fav-img" />
+                <div>
+                  <b className="small">{h.title}</b>
+                  <span className="xs muted">
+                    {h.locality}
+                    {' \xB7 '}
+                    {formatPrice(h.price)}
+                  </span>
+                </div>
+                <Icon n="plus" s={16} />
+              </button>
+            ))}
+        </div>
+      </Modal>
+    </div>
+  );
+}
+export function SavedPage({ go: e }) {
+  let { s: t, a: n, sel } = useApp(),
+    a = useIsMobile(),
+    i = t.favs.map(sel.prop).filter(Boolean);
+  return (
+    <div className="page">
+      <PageHead
+        go={e}
+        title="Saved properties"
+        sub={`${i.length} shortlisted`}
+        crumbs={[
+          {
+            label: 'Dashboard',
+            to: 'dashboard',
+          },
+          {
+            label: 'Saved',
+          },
+        ]}
+        actions={
+          i.length > 1 && (
+            <Button
+              v="outline"
+              icon="columns"
+              onClick={() => {
+                (i.slice(0, 4).forEach((s) => {
+                  !t.compare.includes(s.id) && t.compare.length < 4 && n.toggleCompare(s.id);
+                }),
+                  e('compare'));
+              }}
+            >
+              Compare saved
+            </Button>
+          )
+        }
+      />
+      {i.length ? (
+        <div className={a ? 'stack16' : 'grid3'}>
+          {i.map((s) => (
+            <PropertyCard key={s.id} p={s} go={e} />
+          ))}
+        </div>
+      ) : (
+        <EmptyState
+          icon="heart"
+          title="No saved properties"
+          sub="Tap the heart on any property to shortlist it."
+          action={<Button onClick={() => e('explore')}>Explore</Button>}
+        />
+      )}
+    </div>
+  );
+}
+export function VisitsPage({ go: e }) {
+  let { s: t, a: n, sel } = useApp(),
+    a = sel.me(),
+    [i, s] = useState(false),
+    [o, l] = useState(null),
+    [m, h] = useState(null),
+    [c, w] = useState('upcoming'),
+    C = t.visits.filter((p) => p.buyerId === a.id),
+    x = C.filter((p) =>
+      c === 'upcoming'
+        ? ['Requested', 'Confirmed', 'Rescheduled'].includes(p.status)
+        : ['Cancelled', 'Completed'].includes(p.status),
+    );
+  return (
+    <div className="page">
+      <PageHead
+        go={e}
+        title="Site visits"
+        crumbs={[
+          {
+            label: 'Dashboard',
+            to: 'dashboard',
+          },
+          {
+            label: 'Site visits',
+          },
+        ]}
+        actions={
+          <Button icon="plus" onClick={() => s(true)}>
+            Schedule visit
+          </Button>
+        }
+      />
+      <Tabs
+        tabs={[
+          {
+            value: 'upcoming',
+            label: 'Upcoming',
+            count: C.filter((p) => ['Requested', 'Confirmed', 'Rescheduled'].includes(p.status))
+              .length,
+          },
+          {
+            value: 'past',
+            label: 'Past & cancelled',
+          },
+        ]}
+        value={c}
+        onChange={w}
+      />
+      <div className="stack12 mt16">
+        {x.map((p) => {
+          let N = sel.prop(p.propertyId);
+          return (
+            <Card key={p.id}>
+              <div className="row gap16 wrap">
+                <div className="date-box lg">
+                  <b>{new Date(p.date).getDate()}</b>
+                  <span>
+                    {new Date(p.date).toLocaleString('en', {
+                      month: 'short',
+                    })}
+                  </span>
+                </div>
+                <div className="flex1">
+                  <b>
+                    {sel.proj(N.projectId).name}
+                    {' \xB7 '}
+                    {N.title}
+                  </b>
+                  <div className="small muted">
+                    {p.slot}
+                    {' \xB7 '}
+                    {N.locality}
+                    {', '}
+                    {N.city}
+                    {p.note && ' \xB7 ' + p.note}
+                  </div>
+                  {p.status === 'Confirmed' && (
+                    <div className="xs text-emerald mt4">
+                      {'Confirmed by '}
+                      {sel.builder(N.builderId).name}. Carry a photo ID.
+                    </div>
+                  )}
+                  {p.status === 'Requested' && (
+                    <div className="xs text-amber mt4">Waiting for builder confirmation</div>
+                  )}
+                </div>
+                <Badge>{p.status}</Badge>
+                {c === 'upcoming' && (
+                  <div className="row gap8">
+                    <Button v="outline" size="sm" onClick={() => l(p)}>
+                      Reschedule
+                    </Button>
+                    <Button v="ghost" size="sm" onClick={() => h(p)}>
+                      Cancel
+                    </Button>
+                  </div>
+                )}
+              </div>
+            </Card>
+          );
+        })}
+        {!x.length && (
+          <EmptyState
+            icon="cal"
+            title={c === 'upcoming' ? 'No upcoming visits' : 'No past visits'}
+            action={c === 'upcoming' && <Button onClick={() => s(true)}>Schedule one</Button>}
+          />
+        )}
+      </div>
+      <SiteVisitModal open={i} onClose={() => s(false)} />
+      {o && (
+        <SiteVisitModal
+          open={!!o}
+          onClose={() => l(null)}
+          propertyId={o.propertyId}
+          reschedule={o.id}
+        />
+      )}
+      <ConfirmDialog
+        open={!!m}
+        onClose={() => h(null)}
+        title="Cancel this site visit?"
+        body="The builder will be notified. You can schedule a new visit anytime."
+        confirmLabel="Cancel visit"
+        tone="danger"
+        onConfirm={() => {
+          n.setVisit(m.id, {
+            status: 'Cancelled',
+          });
+        }}
+      />
+    </div>
+  );
+}
+export function BookingsPage({ go: e }) {
+  let { s: t, a: n, sel } = useApp(),
+    a = sel.me(),
+    [i, s] = useState(null),
+    [o, l] = useState(null),
+    m = t.bookings.filter((c) => c.buyerId === a.id),
+    h = [
+      ['Allotment letter (draft)', 'Awaiting builder', 'bk1'],
+      ['Cost sheet \u2014 B-1104', 'Available', 'bk1'],
+      ['Brochure \u2014 Silverbay Lakeside', 'Available', null],
+      ['RERA certificate copy (sample)', 'Available', null],
+      ['Agreement for sale', 'After token payment', 'bk1'],
+    ];
+  return (
+    <div className="page">
+      <PageHead
+        go={e}
+        title="Bookings & documents"
+        crumbs={[
+          {
+            label: 'Dashboard',
+            to: 'dashboard',
+          },
+          {
+            label: 'Bookings',
+          },
+        ]}
+      />
+      <Notice tone="warn">
+        Payments in this prototype are simulated. No real money is collected. In production, token
+        payments would follow the builder's own escrow or bank process.
+      </Notice>
+      <div className="stack16 mt16">
+        {m.map((c) => {
+          let w = sel.prop(c.propertyId),
+            C = sel.group(c.groupId);
+          return (
+            <Card key={c.id}>
+              <div className="row between wrap gap8">
+                <div>
+                  <span className="eyebrow">
+                    {'Booking request \xB7 '}
+                    {formatDate(c.date)}
+                  </span>
+                  <h3>
+                    {w.title}
+                    {' \xB7 Unit '}
+                    {c.unit}
+                  </h3>
+                  <div className="small muted">
+                    {sel.proj(w.projectId).name}
+                    {' \xB7 Group: '}
+                    {C == null ? void 0 : C.name}
+                  </div>
+                </div>
+                <div className="right">
+                  <div className="price">{formatPrice(c.price)}</div>
+                  <Badge>{c.status}</Badge>
+                </div>
+              </div>
+              <div className="timeline">
+                {c.steps.map((x, p) => (
+                  <div key={x} className={cx('tl', p < c.step && 'done', p === c.step && 'cur')}>
+                    <span />
+                    <em>{x}</em>
+                  </div>
+                ))}
+              </div>
+              <div className="row gap8 wrap">
+                {c.step === 2 && (
+                  <Button v="emerald" icon="wallet" onClick={() => s(c)}>
+                    Pay token amount (simulated)
+                  </Button>
+                )}
+                {c.step === 0 && (
+                  <span className="small muted">
+                    {'Waiting for '}
+                    {sel.builder(w.builderId).name}
+                    {' to accept your request.'}
+                  </span>
+                )}
+                {c.step === 3 && (
+                  <span className="small muted">
+                    Builder will share the agreement for sale for review.
+                  </span>
+                )}
+                <Button
+                  v="ghost"
+                  size="sm"
+                  onClick={() =>
+                    e('group', {
+                      id: c.groupId,
+                    })
+                  }
+                >
+                  View group
+                </Button>
+              </div>
+            </Card>
+          );
+        })}
+        {!m.length && (
+          <EmptyState
+            icon="file"
+            title="No bookings yet"
+            sub="Accept a builder-confirmed group offer to request a booking."
+            action={<Button onClick={() => e('groups')}>Browse groups</Button>}
+          />
+        )}
+      </div>
+      <SectionHead title="Documents" />
+      <Card pad={false}>
+        {h.map(([c, w]) => (
+          <div key={c} className="doc-row">
+            <Icon n="file" s={18} />
+            <span className="flex1 small">{c}</span>
+            <Badge tone={w === 'Available' ? 'emerald' : 'grey'}>{w}</Badge>
+            {w === 'Available' && (
+              <Button v="ghost" size="sm" onClick={() => l(c)}>
+                Preview
+              </Button>
+            )}
+          </div>
+        ))}
+      </Card>
+      <Modal open={!!o} onClose={() => l(null)} title={o || ''} sub="Sample document preview">
+        <div className="doc-prev">
+          <div className="doc-page">
+            <b>{o}</b>
+            <span className="xs muted">GROUPBUY · sample document</span>
+            {[90, 75, 82, 60, 88, 70, 40].map((c, w) => (
+              <i
+                key={w}
+                style={{
+                  width: c + '%',
+                }}
+              />
+            ))}
+            <p className="xs muted">
+              This is a placeholder preview. Real documents would be issued by the builder.
+            </p>
+          </div>
+        </div>
+      </Modal>
+      <Modal
+        open={!!i}
+        onClose={() => s(null)}
+        title="Token payment (simulated)"
+        footer={
+          <>
+            <Button v="ghost" onClick={() => s(null)}>
+              Cancel
+            </Button>
+            <Button
+              v="emerald"
+              onClick={() => {
+                (n.payToken(i.id), s(null));
+              }}
+            >
+              Simulate payment of ₹5,00,000
+            </Button>
+          </>
+        }
+      >
+        <Notice tone="warn" title="Prototype only">
+          No payment gateway is connected. This records a simulated transaction for demonstration.
+        </Notice>
+        {i && (
+          <div className="breakdown mt12">
+            <div className="row between">
+              <span className="muted">Unit</span>
+              <span>{i.unit}</span>
+            </div>
+            <div className="row between">
+              <span className="muted">Agreed group price</span>
+              <span>{formatINR(i.price)}</span>
+            </div>
+            <div className="row between total">
+              <b>Token amount</b>
+              <b>{formatINR(5e5)}</b>
+            </div>
+          </div>
+        )}
+      </Modal>
+    </div>
+  );
+}
+export function ProfilePage({ go: e }) {
+  var f, v;
+  let { s: t, a: n, sel } = useApp(),
+    a = sel.me(),
+    i = useIsMobile(),
+    [s, o] = useState({
+      name: a.name,
+      phone: a.phone,
+      city: a.city,
+      cities: a.cities || [],
+      prefs: a.prefs || [],
+      min: ((f = a.budget) == null ? void 0 : f[0]) || 5e6,
+      max: ((v = a.budget) == null ? void 0 : v[1]) || 1e7,
+    }),
+    [l, m] = useState({
+      email: true,
+      sms: true,
+      whatsapp: true,
+      tiers: true,
+      visits: true,
+      marketing: false,
+    }),
+    [h, c] = useState(false),
+    [w, C] = useState(null),
+    [x, p] = useState(true),
+    { toast } = useApp();
+  return (
+    <div className="page">
+      <PageHead
+        go={e}
+        title="Profile"
+        crumbs={[
+          {
+            label: 'Dashboard',
+            to: 'dashboard',
+          },
+          {
+            label: 'Profile',
+          },
+        ]}
+      />
+      {i && (
+        <div className="m-menu card">
+          {[
+            ['file', 'Bookings & documents', 'bookings'],
+            ['cal', 'Site visits', 'visits'],
+            ['columns', 'Compare', 'compare'],
+            ['bell', 'Notifications', 'notifications'],
+            ['chat', 'Contact support', 'contact'],
+          ].map(([g, S, I]) => (
+            <button key={I} onClick={() => e(I)}>
+              <Icon n={g} s={18} />
+              <span>{S}</span>
+              <Icon n="right" s={16} />
+            </button>
+          ))}
+          <button
+            onClick={() => {
+              (n.logout(), e('home'));
+            }}
+            className="text-red"
+          >
+            <Icon n="logout" s={18} />
+            <span>Sign out</span>
+          </button>
+        </div>
+      )}
+      <div className="grid-side">
+        <Card>
+          <div className="profile-head">
+            <Avatar name={s.name} size={72} />
+            <div>
+              <h3>{s.name}</h3>
+              <div className="small muted">{a.email}</div>
+              <Badge tone="emerald" icon="shieldok">
+                Phone verified
+              </Badge>
+            </div>
+          </div>
+          {w && <img src={w} alt="Profile preview" className="photo-prev" />}
+          <label className="btn btn-outline btn-sm">
+            <Icon n="upload" s={15} />
+            Change photo
+            <input
+              type="file"
+              accept="image/*"
+              hidden={true}
+              onChange={(g) => {
+                let S = g.target.files[0];
+                if (S) {
+                  let I = new FileReader();
+                  ((I.onload = () => C(I.result)), I.readAsDataURL(S));
+                }
+              }}
+            />
+          </label>
+          <p className="xs muted mt8">Preview only — stored in this browser session.</p>
+        </Card>
+        <div className="stack16">
+          <Card>
+            <h3>Personal information</h3>
+            <div className="grid2 mt12">
+              <Input
+                label="Full name"
+                value={s.name}
+                onChange={(g) =>
+                  o({
+                    ...s,
+                    name: g.target.value,
+                  })
+                }
+              />
+              <Input
+                label="Mobile number"
+                value={s.phone}
+                onChange={(g) =>
+                  o({
+                    ...s,
+                    phone: g.target.value,
+                  })
+                }
+              />
+              <Input
+                label="Email"
+                value={a.email}
+                disabled={true}
+                hint="Contact support to change your email"
+              />
+              <Select
+                label="Current city"
+                value={s.city}
+                onChange={(g) =>
+                  o({
+                    ...s,
+                    city: g.target.value,
+                  })
+                }
+                options={CITIES}
+              />
+            </div>
+          </Card>
+          <Card>
+            <h3>Property preferences</h3>
+            <div className="stack16 mt12">
+              <Field label="Preferred cities">
+                <Chips
+                  multi={true}
+                  options={CITIES}
+                  value={s.cities}
+                  onChange={(g) =>
+                    o({
+                      ...s,
+                      cities: g,
+                    })
+                  }
+                />
+              </Field>
+              <Field label="Preferred property types">
+                <Chips
+                  multi={true}
+                  options={[
+                    'Apartment',
+                    'Villa',
+                    'Independent house',
+                    'Residential plot',
+                    'Farm land',
+                    'Office space',
+                  ]}
+                  value={s.prefs}
+                  onChange={(g) =>
+                    o({
+                      ...s,
+                      prefs: g,
+                    })
+                  }
+                />
+              </Field>
+              <Field label={`Budget range: ${formatPrice(s.min)} \u2013 ${formatPrice(s.max)}`}>
+                <div className="row gap12">
+                  <input
+                    type="range"
+                    min="2000000"
+                    max="30000000"
+                    step="500000"
+                    value={s.min}
+                    onChange={(g) =>
+                      o({
+                        ...s,
+                        min: Math.min(+g.target.value, s.max),
+                      })
+                    }
+                    className="range"
+                    aria-label="Minimum budget"
+                  />
+                  <input
+                    type="range"
+                    min="2000000"
+                    max="50000000"
+                    step="500000"
+                    value={s.max}
+                    onChange={(g) =>
+                      o({
+                        ...s,
+                        max: Math.max(+g.target.value, s.min),
+                      })
+                    }
+                    className="range"
+                    aria-label="Maximum budget"
+                  />
+                </div>
+              </Field>
+            </div>
+          </Card>
+          <Card>
+            <h3>Notification preferences</h3>
+            <div className="stack12 mt12">
+              {[
+                ['email', 'Email'],
+                ['sms', 'SMS'],
+                ['whatsapp', 'WhatsApp'],
+                ['tiers', 'Group tier & offer updates'],
+                ['visits', 'Site visit reminders'],
+                ['marketing', 'New project recommendations'],
+              ].map(([g, S]) => (
+                <div key={g} className="row between">
+                  <span className="small">{S}</span>
+                  <Toggle
+                    on={l[g]}
+                    onChange={(I) =>
+                      m({
+                        ...l,
+                        [g]: I,
+                      })
+                    }
+                  />
+                </div>
+              ))}
+            </div>
+          </Card>
+          <Card>
+            <h3>Account security</h3>
+            <div className="row between mt12 wrap gap8">
+              <div>
+                <b className="small">Password</b>
+                <div className="xs muted">Last changed 3 months ago</div>
+              </div>
+              <Button v="outline" size="sm" onClick={() => c(true)}>
+                Change password
+              </Button>
+            </div>
+            <div className="row between mt12">
+              <div>
+                <b className="small">Two-step verification (SMS)</b>
+                <div className="xs muted">Simulated</div>
+              </div>
+              <Toggle
+                on={x}
+                onChange={(g) => {
+                  (p(g),
+                    toast(
+                      g ? 'Two-step verification on (simulated)' : 'Two-step verification off',
+                      'info',
+                    ));
+                }}
+              />
+            </div>
+          </Card>
+          <div className="row gap8 end">
+            <Button
+              onClick={() =>
+                n.updateProfile({
+                  name: s.name,
+                  phone: s.phone,
+                  city: s.city,
+                  cities: s.cities,
+                  prefs: s.prefs,
+                  budget: [s.min, s.max],
+                })
+              }
+            >
+              Save changes
+            </Button>
+          </div>
+        </div>
+      </div>
+      <Modal
+        open={h}
+        onClose={() => c(false)}
+        title="Change password"
+        footer={
+          <>
+            <Button v="ghost" onClick={() => c(false)}>
+              Cancel
+            </Button>
+            <Button
+              onClick={() => {
+                (c(false), toast('Password updated (simulated)'));
+              }}
+            >
+              Update password
+            </Button>
+          </>
+        }
+      >
+        <div className="stack12">
+          <Input label="Current password" type="password" />
+          <Input label="New password" type="password" />
+          <Input label="Confirm new password" type="password" />
+          <p className="xs muted">Simulated — sample passwords stay Demo@123.</p>
+        </div>
+      </Modal>
+    </div>
+  );
+}
+export function NotificationsPage({ go: e }) {
+  let { s: t, a: n } = useApp(),
+    r = t.session.role,
+    [a, i] = useState('inbox'),
+    [s, o] = useState('email'),
+    l = t.notifs[r],
+    m = l[0] || {
+      title: 'Group update',
+      body: '',
+    };
+  return (
+    <div className="page">
+      <PageHead
+        go={e}
+        title="Notifications"
+        crumbs={[
+          {
+            label: 'Home',
+            to: r === 'buyer' ? 'dashboard' : r === 'builder' ? 'b-dash' : 'a-overview',
+          },
+          {
+            label: 'Notifications',
+          },
+        ]}
+        actions={
+          <Button v="ghost" size="sm" onClick={() => n.markRead(r)}>
+            Mark all read
+          </Button>
+        }
+      />
+      <Tabs
+        tabs={[
+          {
+            value: 'inbox',
+            label: 'Inbox',
+            count: l.filter((h) => !h.read).length,
+          },
+          {
+            value: 'preview',
+            label: 'Email / SMS / WhatsApp previews',
+          },
+        ]}
+        value={a}
+        onChange={i}
+      />
+      {a === 'inbox' ? (
+        <Card pad={false} className="mt16">
+          {l.map((h) => (
+            <div
+              key={h.id}
+              className={cx('notif', !h.read && 'unread')}
+              onClick={() => {
+                (n.markRead(r, h.id),
+                  e(
+                    h.to[0],
+                    h.to[1]
+                      ? {
+                          id: h.to[1],
+                        }
+                      : void 0,
+                  ));
+              }}
+            >
+              <span className="notif-ic">
+                <Icon n={h.icon} s={18} />
+              </span>
+              <div className="flex1">
+                <b className="small">{h.title}</b>
+                <div className="small muted">{h.body}</div>
+              </div>
+              <span className="xs muted nowrap">{h.when}</span>
+              {!h.read && <span className="unread-dot" />}
+            </div>
+          ))}
+          {!l.length && <EmptyState icon="bell" title="You're all caught up" />}
+        </Card>
+      ) : (
+        <div className="mt16">
+          <Tabs
+            tabs={['email', 'sms', 'whatsapp'].map((h) => ({
+              value: h,
+              label: {
+                email: 'Email',
+                sms: 'SMS',
+                whatsapp: 'WhatsApp',
+              }[h],
+            }))}
+            value={s}
+            onChange={o}
+          />
+          <div className="preview-wrap mt16">
+            <EmailPreview ch={s} n={m} />
+          </div>
+          <p className="xs muted center mt12">
+            Simulated previews — no messages are sent from this prototype.
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+export const EmailPreview = ({ ch, n: t }) =>
+  ch === 'email' ? (
+    <div className="email-prev">
+      <div className="email-top">
+        <b>GROUPBUY</b>
+        <span className="xs">notifications@groupbuy.example</span>
+      </div>
+      <div className="email-body">
+        <h3>{t.title}</h3>
+        <p>{t.body}</p>
+        <p className="small muted">
+          Pricing shown is builder-approved only where stated. Joining a group is not a booking.
+        </p>
+        <span className="btn btn-primary btn-sm">Open in GROUPBUY</span>
+      </div>
+      <div className="email-foot xs">
+        You're receiving this because you opted in to group updates. Manage preferences.
+      </div>
+    </div>
+  ) : ch === 'sms' ? (
+    <div className="phone-prev">
+      <div className="sms">
+        <span className="xs muted">VM-GRPBUY</span>
+        <p>
+          {'GROUPBUY: '}
+          {t.title}
+          {'. '}
+          {t.body}
+          {' Details: grpby.example/g1 -Reply STOP to opt out'}
+        </p>
+      </div>
+    </div>
+  ) : (
+    <div className="phone-prev wa">
+      <div className="wa-head">
+        <Avatar name="GROUPBUY" size={30} tone={0} />
+        <b>GROUPBUY</b>
+        <Icon n="shieldok" s={14} c="#25D366" />
+      </div>
+      <div className="wa-msg">
+        <b>{t.title}</b>
+        <p>{t.body}</p>
+        <span className="wa-btn">View group</span>
+        <em className="xs">11:42 PM</em>
+      </div>
+    </div>
+  );
