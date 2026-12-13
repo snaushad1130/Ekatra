@@ -5,12 +5,14 @@ from app.api.deps import fail, require_buyer
 from app.core.db import get_db
 from app.core.errors import AuthError
 from app.modules.identity.models import User
-from app.modules.identity.schemas import AccountPatch, PasswordIn, SavedIn
+from app.modules.identity.schemas import AccountPatch, CompareIn, PasswordIn, SavedIn
 from app.modules.identity.service import (
     account_payload,
     change_password,
+    list_compared_ids,
     list_saved_ids,
     load_buyer_dashboard,
+    set_compared,
     set_saved,
     update_account,
 )
@@ -67,6 +69,24 @@ def write_saved(
 ) -> dict:
     try:
         ids = set_saved(db, user.id, data.id, data.saved)
+    except AuthError as error:
+        fail(error)
+    return {"ids": ids}
+
+
+@router.get("/compare")
+def read_compare(user: User = Depends(require_buyer), db: Session = Depends(get_db)) -> dict:
+    return {"ids": list_compared_ids(db, user.id)}
+
+
+@router.put("/compare")
+def write_compare(
+    data: CompareIn,
+    user: User = Depends(require_buyer),
+    db: Session = Depends(get_db),
+) -> dict:
+    try:
+        ids = set_compared(db, user.id, data.id, data.compared)
     except AuthError as error:
         fail(error)
     return {"ids": ids}

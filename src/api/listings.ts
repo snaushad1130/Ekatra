@@ -266,3 +266,14 @@ export const putSaved = async (id: string, saved: boolean) => {
   if (!ids) throw new ApiError('unauthenticated', 'Sign in to continue.');
   return ids;
 };
+
+export const getCompare = () => savedRequest('/account/compare', { method: 'GET' }, true);
+
+export const putCompare = async (id: string, compared: boolean) => {
+  const ids = await savedRequest('/account/compare', {
+    method: 'PUT',
+    body: JSON.stringify({ id, compared }),
+  });
+  if (!ids) throw new ApiError('unauthenticated', 'Sign in to continue.');
+  return ids;
+};

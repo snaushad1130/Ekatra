@@ -319,6 +319,70 @@ def set_saved(db: Session, user_id: int, seed_key: str, saved: bool) -> list[str
     return list_saved_ids(db, user_id)
 
 
+COMPARE_LIMIT = 4
+
+
+def list_compared_ids(db: Session, user_id: int) -> list[str]:
+    rows = db.execute(
+        text(
+            "SELECT p.seed_key "
+            "FROM compared_properties AS c "
+            "INNER JOIN properties AS p ON p.id = c.property_id "
+            "WHERE c.user_id = :user_id AND p.listing_status = 'Published' "
+            "ORDER BY c.created_at, p.seed_key "
+            "LIMIT 4"
+        ),
+        {"user_id": user_id},
+    ).scalars()
+    return [str(row) for row in rows]
+
+
+def set_compared(db: Session, user_id: int, seed_key: str, compared: bool) -> list[str]:
+    property_id = db.execute(
+        text(
+            "SELECT id FROM properties "
+            "WHERE seed_key = :seed_key AND listing_status = 'Published'"
+        ),
+        {"seed_key": seed_key},
+    ).scalar()
+    if property_id is None:
+        raise AuthError(404, "unknown_property", "That property is not listed.")
+    if compared:
+        existing = db.execute(
+            text(
+                "SELECT 1 FROM compared_properties "
+                "WHERE user_id = :user_id AND property_id = :property_id"
+            ),
+            {"user_id": user_id, "property_id": property_id},
+        ).first()
+        if existing is None:
+            held = db.execute(
+                text(
+                    "SELECT COUNT(*) FROM compared_properties WHERE user_id = :user_id"
+                ),
+                {"user_id": user_id},
+            ).scalar()
+            if held is not None and int(held) >= COMPARE_LIMIT:
+                raise AuthError(409, "compare_full", "You can compare up to 4 properties.")
+            db.execute(
+                text(
+                    "INSERT INTO compared_properties (user_id, property_id) "
+                    "VALUES (:user_id, :property_id)"
+                ),
+                {"user_id": user_id, "property_id": property_id},
+            )
+    else:
+        db.execute(
+            text(
+                "DELETE FROM compared_properties "
+                "WHERE user_id = :user_id AND property_id = :property_id"
+            ),
+            {"user_id": user_id, "property_id": property_id},
+        )
+    db.commit()
+    return list_compared_ids(db, user_id)
+
+
 def load_buyer_dashboard(db: Session, user_id: int) -> dict:
     groups = load_member_dashboard(db, user_id)
     saved = load_saved_cards(db, user_id)

@@ -1,5 +1,5 @@
 -- Current table shape for sign-in, sign-up, the buyer account, the guest home,
--- explore, group buying, joining a group, and the contact form.
+-- explore, group buying, joining a group, compare, and the contact form.
 -- InnoDB, utf8mb4. An existing database receives later changes through Alembic
 -- and this file is updated in the same change.
 
@@ -172,6 +172,15 @@ CREATE TABLE IF NOT EXISTS saved_properties (
   PRIMARY KEY (user_id, property_id),
   CONSTRAINT fk_saved_properties_user_id FOREIGN KEY (user_id) REFERENCES users (id),
   CONSTRAINT fk_saved_properties_property_id FOREIGN KEY (property_id) REFERENCES properties (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS compared_properties (
+  user_id BIGINT NOT NULL,
+  property_id BIGINT NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (user_id, property_id),
+  CONSTRAINT fk_compared_properties_user_id FOREIGN KEY (user_id) REFERENCES users (id),
+  CONSTRAINT fk_compared_properties_property_id FOREIGN KEY (property_id) REFERENCES properties (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS group_members (

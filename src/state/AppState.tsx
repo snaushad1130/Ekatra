@@ -19,7 +19,7 @@ import {
   categoryKind,
 } from '../data/seed';
 import { getAccount, logoutAccount, toSession } from '../api/identity';
-import { getSaved, putSaved } from '../api/listings';
+import { getCompare, getSaved, putCompare, putSaved } from '../api/listings';
 const AppContext = createContext(null);
 export const useApp = () => useContext(AppContext);
 const deepClone = (e) =>
@@ -128,7 +128,7 @@ export function AppStateProvider({ children }) {
       session: null,
       guestHome: null,
       favs: ['p3', 'p5', 'p8'],
-      compare: ['p1', 'p3'],
+      compare: [],
       recent: ['p1', 'p8', 'p6'],
       joinedBy: {
         b1: {
@@ -208,12 +208,14 @@ export function AppStateProvider({ children }) {
             ...N,
           };
           f.recent = ['p1', 'p8', 'p6'];
+          f.compare = ['p1', 'p3'];
         });
       },
       logout() {
         t.session && t.session.fromApi && void logoutAccount();
         i((p) => {
           p.session = null;
+          p.compare = [];
         });
         s('Signed out', 'info');
       },
@@ -229,6 +231,14 @@ export function AppStateProvider({ children }) {
               if (!ids) return;
               i((N) => {
                 N.favs = ids;
+              });
+            })
+            .catch(() => undefined);
+          getCompare()
+            .then((ids) => {
+              if (!ids) return;
+              i((N) => {
+                N.compare = ids;
               });
             })
             .catch(() => undefined);
@@ -308,6 +318,9 @@ export function AppStateProvider({ children }) {
         let N = t.favs.includes(p);
         let signedIn = t.session && t.session.fromApi && t.session.role === 'buyer';
         if (signedIn) {
+          i((f) => {
+            f.favs = N ? f.favs.filter((v) => v !== p) : f.favs.includes(p) ? f.favs : [...f.favs, p];
+          });
           putSaved(p, !N)
             .then((ids) => {
               i((f) => {
@@ -315,7 +328,13 @@ export function AppStateProvider({ children }) {
               });
               s(N ? 'Removed from saved' : 'Saved to your shortlist', N ? 'info' : 'ok');
             })
-            .catch(() => s('Could not update your saved properties', 'err'));
+            .catch(() => {
+              i((f) => {
+                let has = f.favs.includes(p);
+                f.favs = N ? (has ? f.favs : [...f.favs, p]) : f.favs.filter((v) => v !== p);
+              });
+              s('Could not update your saved properties', 'err');
+            });
           return;
         }
         (i((f) => {
@@ -329,10 +348,32 @@ export function AppStateProvider({ children }) {
           s('You can compare up to 4 properties', 'err');
           return;
         }
-        (i((f) => {
-          f.compare = N ? f.compare.filter((v) => v !== p) : [...f.compare, p];
-        }),
-          s(N ? 'Removed from compare' : 'Added to compare', 'info'));
+        let signedIn = t.session && t.session.fromApi && t.session.role === 'buyer';
+        i((f) => {
+          f.compare = N
+            ? f.compare.filter((v) => v !== p)
+            : f.compare.includes(p)
+              ? f.compare
+              : [...f.compare, p];
+        });
+        if (!signedIn) {
+          s(N ? 'Removed from compare' : 'Added to compare', 'info');
+          return;
+        }
+        putCompare(p, !N)
+          .then((ids) => {
+            i((f) => {
+              f.compare = ids;
+            });
+            s(N ? 'Removed from compare' : 'Added to compare', 'info');
+          })
+          .catch((err) => {
+            i((f) => {
+              let has = f.compare.includes(p);
+              f.compare = N ? (has ? f.compare : [...f.compare, p]) : f.compare.filter((v) => v !== p);
+            });
+            s((err && err.message) || 'Could not update your comparison', 'err');
+          });
       },
       viewed(p) {
         t.recent[0] !== p &&
@@ -982,14 +1023,23 @@ export function AppStateProvider({ children }) {
           state.session = toSession(account);
           if (account.role === 'buyer') state.recent = [];
         });
-        if (account.role !== 'buyer') return null;
-        return getSaved();
-      })
-      .then((ids) => {
-        if (!live || !ids) return;
-        i((state) => {
-          state.favs = ids;
-        });
+        if (account.role !== 'buyer') return;
+        getSaved()
+          .then((ids) => {
+            if (!live || !ids) return;
+            i((state) => {
+              state.favs = ids;
+            });
+          })
+          .catch(() => undefined);
+        getCompare()
+          .then((ids) => {
+            if (!live || !ids) return;
+            i((state) => {
+              state.compare = ids;
+            });
+          })
+          .catch(() => undefined);
       })
       .catch(() => undefined);
     return () => {

@@ -98,6 +98,11 @@ class SavedIn(BaseModel):
     saved: bool
 
 
+class CompareIn(BaseModel):
+    id: str = Field(min_length=1, max_length=16)
+    compared: bool
+
+
 class PasswordIn(BaseModel):
     current_password: str = Field(min_length=1, max_length=72)
     new_password: str = Field(min_length=8, max_length=72)
