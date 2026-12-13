@@ -1,5 +1,5 @@
 // App-wide state: seeded from src/data/seed.js, kept in memory only.
-import { createContext, useCallback, useContext, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import {
   AUDIT_LOG,
   BOOKINGS,
@@ -18,6 +18,7 @@ import {
   categoryGroup,
   categoryKind,
 } from '../data/seed';
+import { getAccount, logoutAccount, toSession } from '../api/identity';
 const AppContext = createContext(null);
 export const useApp = () => useContext(AppContext);
 const deepClone = (e) =>
@@ -124,6 +125,7 @@ export function AppStateProvider({ children }) {
         moderation: true,
       },
       session: null,
+      guestHome: null,
       favs: ['p3', 'p5', 'p8'],
       compare: ['p1', 'p3'],
       recent: ['p1', 'p8', 'p6'],
@@ -189,7 +191,7 @@ export function AppStateProvider({ children }) {
         let f = t.users.find((v) => v.email.toLowerCase() === p.trim().toLowerCase());
         return f
           ? f.password !== N
-            ? 'Incorrect password. Try Demo@123 for sample accounts.'
+            ? 'Email or password is incorrect.'
             : (i((v) => {
                 v.session = {
                   ...f,
@@ -207,10 +209,16 @@ export function AppStateProvider({ children }) {
         });
       },
       logout() {
-        (i((p) => {
+        t.session && t.session.fromApi && void logoutAccount();
+        i((p) => {
           p.session = null;
-        }),
-          s('Signed out', 'info'));
+        });
+        s('Signed out', 'info');
+      },
+      adoptSession(p) {
+        i((N) => {
+          N.session = toSession(p);
+        });
       },
       emailExists: (p) => t.users.some((N) => N.email.toLowerCase() === p.toLowerCase()),
       register(p) {
@@ -323,7 +331,7 @@ export function AppStateProvider({ children }) {
           (v.feed.unshift({
             id: nextId('f'),
             type: 'progress',
-            who: 'GROUPBUY',
+            who: 'Ekatra',
             text: `A new verified buyer joined. ${v.counts.verified} verified of ${maxTierTarget(v)} target.`,
             when: 'Just now',
           }),
@@ -331,7 +339,7 @@ export function AppStateProvider({ children }) {
               (v.feed.unshift({
                 id: nextId('f'),
                 type: 'offer',
-                who: 'GROUPBUY',
+                who: 'Ekatra',
                 text: `Tier ${S + 1} threshold reached (${v.tiers[S].n} verified buyers). ${v.tiers[S].approved ? 'Builder-approved price applies once buyers accept.' : 'Awaiting builder confirmation.'}`,
                 when: 'Just now',
               }),
@@ -380,7 +388,7 @@ export function AppStateProvider({ children }) {
             f.feed.unshift({
               id: nextId('f'),
               type: 'progress',
-              who: 'GROUPBUY',
+              who: 'Ekatra',
               text: `A member accepted the builder-approved offer (${f.counts.accepted} accepted).`,
               when: 'Just now',
             }));
@@ -394,7 +402,7 @@ export function AppStateProvider({ children }) {
             f.feed.unshift({
               id: nextId('f'),
               type: 'offer',
-              who: 'GROUPBUY',
+              who: 'Ekatra',
               text: 'Minimum target reached. Builder has been asked to confirm the offer conditions.',
               when: 'Just now',
             }),
@@ -512,7 +520,7 @@ export function AppStateProvider({ children }) {
                 {
                   id: nextId('f'),
                   type: 'progress',
-                  who: 'GROUPBUY',
+                  who: 'Ekatra',
                   text: `${f.session.name} created this ${p.type.toLowerCase()} group.${v ? ' Builder-approved tiers from the public offer apply.' : ' Tier pricing has been requested from the builder.'}`,
                   when: 'Just now',
                 },
@@ -889,22 +897,38 @@ export function AppStateProvider({ children }) {
           ((f.settings[p] = N), o(f, m(f), 'Updated platform setting', p + ' \u2192 ' + N));
         });
       },
+      adoptGuestHome(p) {
+        i((f) => {
+          f.guestHome = p;
+        });
+      },
+    },
+    guestRow = (kind, id) => {
+      let bag = t.guestHome && t.guestHome[kind];
+      return bag ? bag[id] : undefined;
+    },
+    preferGuest = (kind, rows, id) => {
+      let row = guestRow(kind, id),
+        seed = rows.find((N) => N.id === id);
+      return row ? { ...seed, ...row } : seed;
     },
     c = {
-      prop: (p) => t.properties.find((N) => N.id === p),
-      proj: (p) => t.projects.find((N) => N.id === p),
-      builder: (p) => t.builders.find((N) => N.id === p),
-      group: (p) => t.groups.find((N) => N.id === p),
+      prop: (p) => preferGuest('properties', t.properties, p),
+      proj: (p) => preferGuest('projects', t.projects, p),
+      builder: (p) => preferGuest('builders', t.builders, p),
+      group: (p) => preferGuest('groups', t.groups, p),
       buyer: (p) => t.buyers.find((N) => N.id === p),
       me: () =>
         t.session &&
-        (t.session.role === 'buyer'
-          ? t.buyers.find((p) => p.id === t.session.refId)
-          : t.session.role === 'builder'
-            ? t.builders.find((p) => p.id === t.session.refId)
-            : {
-                name: t.session.name,
-              }),
+        (t.session.fromApi
+          ? t.session
+          : t.session.role === 'buyer'
+            ? t.buyers.find((p) => p.id === t.session.refId)
+            : t.session.role === 'builder'
+              ? t.builders.find((p) => p.id === t.session.refId)
+              : {
+                  name: t.session.name,
+                }),
       publicProps: () => t.properties.filter((p) => p.listingStatus === 'Published'),
     },
     w = ((x = t.session) == null ? void 0 : x.role) === 'buyer',
@@ -913,6 +937,20 @@ export function AppStateProvider({ children }) {
       joined: w ? t.joinedBy[t.session.refId] || {} : {},
       accepted: w ? t.acceptedBy[t.session.refId] || {} : {},
     };
+  useEffect(() => {
+    let live = true;
+    getAccount()
+      .then((account) => {
+        if (!live || !account) return;
+        i((state) => {
+          state.session = toSession(account);
+        });
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [i]);
   return (
     <AppContext.Provider
       value={{

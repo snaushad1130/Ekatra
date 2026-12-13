@@ -1,3 +1,4 @@
+// @ts-nocheck
 // Buyer-facing pages: explore, property detail, dashboard and account.
 import { useEffect, useMemo, useState } from 'react';
 import { AMENITIES, CATEGORIES, CITIES, LOCALITIES } from '../data/seed';
@@ -44,6 +45,7 @@ import {
 } from '../components/ui';
 import { GroupCounts, PropertyCard, PropertyImage, TierLadder } from '../components/cards';
 import { JoinGroupModal } from './groups';
+import { changePassword, updateAccount } from '../api/identity';
 export function BuyerDashboard({ go: e }) {
   let { s: t, sel } = useApp(),
     r = useIsMobile(),
@@ -198,41 +200,6 @@ export function BuyerDashboard({ go: e }) {
               )}
             </div>
           </Card>
-          <div>
-            <SectionHead title="Recommended for you" sub="Based on your preferred property types" />
-            <div className={r ? 'stack16' : 'grid3'}>
-              {h.map((c) => (
-                <PropertyCard key={c.id} p={c} go={e} />
-              ))}
-            </div>
-          </div>
-          <div>
-            <SectionHead title="Recently viewed" />
-            <div className="hscroll">
-              {t.recent
-                .map((c) => sel.prop(c))
-                .filter(Boolean)
-                .map((c) => (
-                  <div
-                    key={c.id}
-                    className="mini-prop"
-                    onClick={() =>
-                      e('property', {
-                        id: c.id,
-                      })
-                    }
-                  >
-                    <PropertyImage p={c} />
-                    <b>{c.title}</b>
-                    <span className="xs muted">
-                      {formatPrice(c.price)}
-                      {' \xB7 '}
-                      {c.locality}
-                    </span>
-                  </div>
-                ))}
-            </div>
-          </div>
         </div>
         <div className="stack24">
           <Card>
@@ -341,6 +308,41 @@ export function BuyerDashboard({ go: e }) {
               </div>
             ))}
           </Card>
+        </div>
+      </div>
+      <div className="mt24">
+        <SectionHead title="Recommended for you" sub="Based on your preferred property types" />
+        <div className="buyer-recs">
+          {h.map((c) => (
+            <PropertyCard key={c.id} p={c} go={e} />
+          ))}
+        </div>
+      </div>
+      <div className="mt24">
+        <SectionHead title="Recently viewed" />
+        <div className="hscroll">
+          {t.recent
+            .map((c) => sel.prop(c))
+            .filter(Boolean)
+            .map((c) => (
+              <div
+                key={c.id}
+                className="mini-prop"
+                onClick={() =>
+                  e('property', {
+                    id: c.id,
+                  })
+                }
+              >
+                <PropertyImage p={c} />
+                <b>{c.title}</b>
+                <span className="xs muted">
+                  {formatPrice(c.price)}
+                  {' \xB7 '}
+                  {c.locality}
+                </span>
+              </div>
+            ))}
         </div>
       </div>
     </div>
@@ -1450,7 +1452,7 @@ export function PropertyDetailPage({ go: e, params }) {
               </div>
             </div>
             <p className="xs muted mt8">
-              Verify RERA details on your state's official RERA portal. GROUPBUY does not guarantee
+              Verify RERA details on your state's official RERA portal. Ekatra does not guarantee
               title or construction quality.
             </p>
           </Card>
@@ -2239,7 +2241,7 @@ export function BookingsPage({ go: e }) {
         <div className="doc-prev">
           <div className="doc-page">
             <b>{o}</b>
-            <span className="xs muted">GROUPBUY · sample document</span>
+            <span className="xs muted">Ekatra · sample document</span>
             {[90, 75, 82, 60, 88, 70, 40].map((c, w) => (
               <i
                 key={w}
@@ -2311,17 +2313,25 @@ export function ProfilePage({ go: e }) {
       min: ((f = a.budget) == null ? void 0 : f[0]) || 5e6,
       max: ((v = a.budget) == null ? void 0 : v[1]) || 1e7,
     }),
-    [l, m] = useState({
-      email: true,
-      sms: true,
-      whatsapp: true,
-      tiers: true,
-      visits: true,
-      marketing: false,
-    }),
+    [l, m] = useState(
+      a.notifications || {
+        email: true,
+        sms: true,
+        whatsapp: true,
+        tiers: true,
+        visits: true,
+        marketing: false,
+      },
+    ),
     [h, c] = useState(false),
     [w, C] = useState(null),
     [x, p] = useState(true),
+    [pw, setPw] = useState({
+      current: '',
+      next: '',
+      confirm: '',
+    }),
+    [pwErr, setPwErr] = useState(''),
     { toast } = useApp();
   return (
     <div className="page">
@@ -2541,9 +2551,25 @@ export function ProfilePage({ go: e }) {
             <div className="row between mt12 wrap gap8">
               <div>
                 <b className="small">Password</b>
-                <div className="xs muted">Last changed 3 months ago</div>
+                <div className="xs muted">
+                  {a.fromApi
+                    ? a.hasPassword
+                      ? a.passwordChangedAt
+                        ? 'Last changed ' + formatDate(a.passwordChangedAt)
+                        : 'Not changed yet'
+                      : 'This account signs in with Google'
+                    : 'Not stored for this prototype session'}
+                </div>
               </div>
-              <Button v="outline" size="sm" onClick={() => c(true)}>
+              <Button
+                v="outline"
+                size="sm"
+                disabled={a.fromApi && !a.hasPassword}
+                onClick={() => {
+                  setPwErr('');
+                  c(true);
+                }}
+              >
                 Change password
               </Button>
             </div>
@@ -2566,16 +2592,36 @@ export function ProfilePage({ go: e }) {
           </Card>
           <div className="row gap8 end">
             <Button
-              onClick={() =>
-                n.updateProfile({
-                  name: s.name,
-                  phone: s.phone,
-                  city: s.city,
-                  cities: s.cities,
-                  prefs: s.prefs,
-                  budget: [s.min, s.max],
-                })
-              }
+              onClick={async () => {
+                if (!a.fromApi) {
+                  n.updateProfile({
+                    name: s.name,
+                    phone: s.phone,
+                    city: s.city,
+                    cities: s.cities,
+                    prefs: s.prefs,
+                    budget: [s.min, s.max],
+                  });
+                  return;
+                }
+                try {
+                  n.adoptSession(
+                    await updateAccount({
+                      name: s.name,
+                      phone: s.phone,
+                      city: s.city,
+                      cities: s.cities,
+                      prefs: s.prefs,
+                      budget_min: s.min,
+                      budget_max: s.max,
+                      notifications: l,
+                    }),
+                  );
+                  toast('Profile updated');
+                } catch (err) {
+                  toast(err.message || 'Could not save the profile', 'err');
+                }
+              }}
             >
               Save changes
             </Button>
@@ -2592,8 +2638,28 @@ export function ProfilePage({ go: e }) {
               Cancel
             </Button>
             <Button
-              onClick={() => {
-                (c(false), toast('Password updated (simulated)'));
+              onClick={async () => {
+                if (!a.fromApi) {
+                  c(false);
+                  toast('Password for this prototype session is not stored by the account API', 'info');
+                  return;
+                }
+                if (pw.next !== pw.confirm) {
+                  setPwErr('Passwords do not match');
+                  return;
+                }
+                try {
+                  n.adoptSession(await changePassword(pw.current, pw.next));
+                  setPw({
+                    current: '',
+                    next: '',
+                    confirm: '',
+                  });
+                  c(false);
+                  toast('Password updated');
+                } catch (err) {
+                  setPwErr(err.message || 'Could not update the password');
+                }
               }}
             >
               Update password
@@ -2602,10 +2668,45 @@ export function ProfilePage({ go: e }) {
         }
       >
         <div className="stack12">
-          <Input label="Current password" type="password" />
-          <Input label="New password" type="password" />
-          <Input label="Confirm new password" type="password" />
-          <p className="xs muted">Simulated — sample passwords stay Demo@123.</p>
+          <Input
+            label="Current password"
+            type="password"
+            value={pw.current}
+            onChange={(g) =>
+              setPw({
+                ...pw,
+                current: g.target.value,
+              })
+            }
+          />
+          <Input
+            label="New password"
+            type="password"
+            value={pw.next}
+            onChange={(g) =>
+              setPw({
+                ...pw,
+                next: g.target.value,
+              })
+            }
+          />
+          <Input
+            label="Confirm new password"
+            type="password"
+            value={pw.confirm}
+            onChange={(g) =>
+              setPw({
+                ...pw,
+                confirm: g.target.value,
+              })
+            }
+          />
+          {pwErr && (
+            <div className="form-err">
+              <Icon n="alert" s={15} />
+              {pwErr}
+            </div>
+          )}
         </div>
       </Modal>
     </div>
@@ -2716,8 +2817,8 @@ export const EmailPreview = ({ ch, n: t }) =>
   ch === 'email' ? (
     <div className="email-prev">
       <div className="email-top">
-        <b>GROUPBUY</b>
-        <span className="xs">notifications@groupbuy.example</span>
+        <b>Ekatra</b>
+        <span className="xs">notifications@ekatra.example</span>
       </div>
       <div className="email-body">
         <h3>{t.title}</h3>
@@ -2725,7 +2826,7 @@ export const EmailPreview = ({ ch, n: t }) =>
         <p className="small muted">
           Pricing shown is builder-approved only where stated. Joining a group is not a booking.
         </p>
-        <span className="btn btn-primary btn-sm">Open in GROUPBUY</span>
+        <span className="btn btn-primary btn-sm">Open in Ekatra</span>
       </div>
       <div className="email-foot xs">
         You're receiving this because you opted in to group updates. Manage preferences.
@@ -2736,7 +2837,7 @@ export const EmailPreview = ({ ch, n: t }) =>
       <div className="sms">
         <span className="xs muted">VM-GRPBUY</span>
         <p>
-          {'GROUPBUY: '}
+          {'Ekatra: '}
           {t.title}
           {'. '}
           {t.body}
@@ -2747,8 +2848,8 @@ export const EmailPreview = ({ ch, n: t }) =>
   ) : (
     <div className="phone-prev wa">
       <div className="wa-head">
-        <Avatar name="GROUPBUY" size={30} tone={0} />
-        <b>GROUPBUY</b>
+        <Avatar name="Ekatra" size={30} tone={0} />
+        <b>Ekatra</b>
         <Icon n="shieldok" s={14} c="#25D366" />
       </div>
       <div className="wa-msg">

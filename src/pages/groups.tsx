@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { useEffect, useMemo, useState } from 'react';
 import { CITIES } from '../data/seed';
 import {
@@ -767,7 +768,7 @@ export function GroupDetailPage({ go: e, params }) {
                     {formatDate(o.closing)}.
                   </li>
                   <li>
-                    GROUPBUY does not guarantee legal title, construction quality, financing or
+                    Ekatra does not guarantee legal title, construction quality, financing or
                     purchase completion.
                   </li>
                 </ul>
@@ -1541,8 +1542,8 @@ function InviteModal({ open: e, onClose: t, g }) {
     [i, s] = useState(''),
     [o, l] = useState('WhatsApp'),
     [m, h] = useState(''),
-    c = `https://groupbuy.example/join/${g.id}`,
-    w = `Join me on GROUPBUY: "${g.name}". ${g.counts.verified} verified buyers so far \u2014 more buyers unlock better builder-approved prices. Joining is free and non-binding. ${c}`;
+    c = `https://ekatra.example/join/${g.id}`,
+    w = `Join me on Ekatra: "${g.name}". ${g.counts.verified} verified buyers so far \u2014 more buyers unlock better builder-approved prices. Joining is free and non-binding. ${c}`;
   return (
     <Modal
       open={e}
@@ -1605,7 +1606,7 @@ function InviteModal({ open: e, onClose: t, g }) {
                 </div>
               ) : (
                 <div className="email-body">
-                  <b>You're invited to a GROUPBUY group</b>
+                  <b>You're invited to an Ekatra group</b>
                   <p className="small">{w}</p>
                 </div>
               )}

@@ -138,7 +138,7 @@ export const BUILDERS = [
     id: 'bd1',
     name: 'Aurevia Developers',
     contact: 'Rahul Varma',
-    email: 'builder@groupbuy.demo',
+    email: 'builder@ekatra.demo',
     phone: '+91 98480 11223',
     city: 'Hyderabad',
     since: 2009,
@@ -890,7 +890,7 @@ export const GROUPS = [
       ],
       [
         'progress',
-        'GROUPBUY',
+        'Ekatra',
         "Group reached 12 verified buyers \u2014 Tier 2 is now available, pending each buyer's acceptance.",
         '3 days ago',
       ],
@@ -944,7 +944,7 @@ export const GROUPS = [
     desc: 'For buyers looking to move in by early 2027.',
     conditions: 'Applies to remaining 2 BHK inventory. Registration within 45 days.',
     feed: makeFeed([
-      ['progress', 'GROUPBUY', 'Tier 1 unlocked at 4 verified buyers.', '1 day ago'],
+      ['progress', 'Ekatra', 'Tier 1 unlocked at 4 verified buyers.', '1 day ago'],
       [
         'builder',
         'Silverbay Constructions',
@@ -983,7 +983,7 @@ export const GROUPS = [
     desc: 'Collective for triplex villa buyers in phase 2.',
     conditions: 'Phase 2 villas only. Price excludes club membership.',
     feed: makeFeed([
-      ['progress', 'GROUPBUY', 'Group created and opened to the public.', '2 weeks ago'],
+      ['progress', 'Ekatra', 'Group created and opened to the public.', '2 weeks ago'],
     ]),
   },
   {
@@ -1054,7 +1054,7 @@ export const GROUPS = [
     members: ['b9'],
     desc: 'Investors and founders buying office suites.',
     conditions: 'GST at the applicable commercial rate is charged on the transaction value.',
-    feed: makeFeed([['progress', 'GROUPBUY', '3 buyers have expressed interest.', '3 days ago']]),
+    feed: makeFeed([['progress', 'Ekatra', '3 buyers have expressed interest.', '3 days ago']]),
   },
   {
     id: 'g6',
@@ -1086,7 +1086,7 @@ export const GROUPS = [
     desc: 'Young professionals buying their first home near EON IT Park.',
     conditions: 'Applies to 2 BHK, floors 3\u201320.',
     feed: makeFeed([
-      ['progress', 'GROUPBUY', 'Minimum target of 5 verified buyers reached.', '2 days ago'],
+      ['progress', 'Ekatra', 'Minimum target of 5 verified buyers reached.', '2 days ago'],
     ]),
   },
   {
@@ -1155,7 +1155,7 @@ export const GROUPS = [
     desc: 'Completed milestone: bookings underway.',
     conditions: 'Agreement for sale within 30 days of booking.',
     feed: makeFeed([
-      ['progress', 'GROUPBUY', '5 of 8 bookings confirmed by the builder.', '2 days ago'],
+      ['progress', 'Ekatra', '5 of 8 bookings confirmed by the builder.', '2 days ago'],
     ]),
   },
   {
@@ -1187,7 +1187,7 @@ export const GROUPS = [
     desc: 'Completed: all 12 bookings confirmed.',
     conditions: '\u2014',
     feed: makeFeed([
-      ['progress', 'GROUPBUY', 'Group completed. All 12 bookings confirmed.', '3 weeks ago'],
+      ['progress', 'Ekatra', 'Group completed. All 12 bookings confirmed.', '3 weeks ago'],
     ]),
   },
   {
@@ -1235,7 +1235,7 @@ export const GROUPS = [
         status: 'Sent',
       },
     ],
-    feed: makeFeed([['progress', 'GROUPBUY', 'Kiran joined via your invite.', '1 day ago']]),
+    feed: makeFeed([['progress', 'Ekatra', 'Kiran joined via your invite.', '1 day ago']]),
   },
   {
     id: 'g11',
@@ -1355,7 +1355,7 @@ export const GROUPS = [
     feed: makeFeed([
       [
         'progress',
-        'GROUPBUY',
+        'Ekatra',
         'Group expired without reaching the minimum of 5 verified buyers. No commitments were made.',
         '3 weeks ago',
       ],
@@ -1430,7 +1430,7 @@ export const BUYERS = [
   {
     id: 'b1',
     name: 'Ananya Reddy',
-    email: 'buyer@groupbuy.demo',
+    email: 'buyer@ekatra.demo',
     phone: '+91 98490 12345',
     city: 'Hyderabad',
     verified: true,
@@ -1543,21 +1543,21 @@ export const BUYERS = [
 ];
 export const USERS = [
   {
-    email: 'buyer@groupbuy.demo',
+    email: 'buyer@ekatra.demo',
     password: 'Demo@123',
     role: 'buyer',
     refId: 'b1',
     name: 'Ananya Reddy',
   },
   {
-    email: 'builder@groupbuy.demo',
+    email: 'builder@ekatra.demo',
     password: 'Demo@123',
     role: 'builder',
     refId: 'bd1',
     name: 'Rahul Varma',
   },
   {
-    email: 'admin@groupbuy.demo',
+    email: 'admin@ekatra.demo',
     password: 'Demo@123',
     role: 'admin',
     refId: 'a1',

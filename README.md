@@ -1,4 +1,4 @@
-# GROUPBUY — Buy Together. Save Together.
+# Ekatra — Buy Together. Save Together.
 
 A front-end prototype for a collective property-buying platform. Buyers browse properties, join group-buying offers and book site visits; builders manage projects, pricing tiers and enquiries; admins moderate the platform.
 
@@ -23,9 +23,9 @@ Use the dark **PROTOTYPE** bar at the top to switch between Guest, Buyer, Builde
 
 | Role    | Email                   |
 |---------|-------------------------|
-| Buyer   | buyer@groupbuy.demo     |
-| Builder | builder@groupbuy.demo   |
-| Admin   | admin@groupbuy.demo     |
+| Buyer   | buyer@ekatra.demo     |
+| Builder | builder@ekatra.demo   |
+| Admin   | admin@ekatra.demo     |
 
 ## Project structure
 

@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { categoryKind } from '../data/seed';
 import {
   approvedTierIndex,

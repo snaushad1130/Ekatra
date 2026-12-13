@@ -1,0 +1,42 @@
+from fastapi import APIRouter, Depends
+from sqlalchemy.orm import Session
+
+from app.api.deps import fail, require_buyer
+from app.core.db import get_db
+from app.core.errors import AuthError
+from app.modules.identity.models import User
+from app.modules.identity.schemas import AccountPatch, PasswordIn
+from app.modules.identity.service import account_payload, change_password, update_account
+
+router = APIRouter(prefix="/account", tags=["account"])
+
+
+@router.get("")
+def read_account(user: User = Depends(require_buyer)) -> dict:
+    return account_payload(user)
+
+
+@router.patch("")
+def patch_account(
+    data: AccountPatch,
+    user: User = Depends(require_buyer),
+    db: Session = Depends(get_db),
+) -> dict:
+    try:
+        saved = update_account(db, user, data)
+    except AuthError as error:
+        fail(error)
+    return account_payload(saved)
+
+
+@router.post("/password")
+def password(
+    data: PasswordIn,
+    user: User = Depends(require_buyer),
+    db: Session = Depends(get_db),
+) -> dict:
+    try:
+        saved = change_password(db, user, data)
+    except AuthError as error:
+        fail(error)
+    return account_payload(saved)

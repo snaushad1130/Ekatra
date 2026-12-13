@@ -1,0 +1,9 @@
+-- The only procedure installer. Add a line here in the same change as a new procedure file.
+SOURCE list_home_cities.sql
+SOURCE list_home_categories.sql
+SOURCE list_home_groups.sql
+SOURCE list_featured_properties.sql
+SOURCE list_home_builders.sql
+SOURCE list_recent_projects.sql
+SOURCE list_testimonials.sql
+SOURCE get_home_kpis.sql
