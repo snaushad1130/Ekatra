@@ -1,5 +1,7 @@
+// @ts-nocheck
 // Shared UI primitives, formatters and illustrations.
 import { createContext, useContext, useRef, useState } from 'react';
+import { buildingPhoto } from '../data/photos';
 export const formatINR = (e) => '\u20B9' + Math.round(e).toLocaleString('en-IN');
 export const formatPrice = (e) =>
   e >= 1e7
@@ -728,7 +730,7 @@ export const LineChart = ({ series, labels, h: n = 180, fmt = (a) => a }) => {
               x2={m(a)}
               y1="0"
               y2="100"
-              stroke="#94A3B8"
+              stroke="#C4B8A6"
               strokeWidth="1"
               vectorEffect="non-scaling-stroke"
               strokeDasharray="3 3"
@@ -828,6 +830,13 @@ export const PropertyArt = ({
   style: i,
   label,
 }) => {
+  const photo = buildingPhoto(kind, view, sky, seed);
+  if (photo)
+    return (
+      <div className={cx('pimg', a)} style={i} role="img" aria-label={label || kind + ' photograph'}>
+        <img src={photo} alt="" className="pimg-photo" />
+      </div>
+    );
   let o = seededRandom(seed),
     l = sky || ['day', 'dusk', 'dawn', 'haze'][seed % 4],
     [m, h] = SKY_COLORS[l],

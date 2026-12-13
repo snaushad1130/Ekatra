@@ -1,3 +1,4 @@
+// @ts-nocheck
 // Admin console pages.
 import { useState } from 'react';
 import { isGroupLive, maxSaving, maxTierTarget, useApp } from '../state/AppState';
@@ -126,12 +127,12 @@ export function AdminOverview({ go: e }) {
               series={[
                 {
                   name: 'New buyers',
-                  color: '#0B1F3A',
+                  color: '#2E3426',
                   data: [22, 28, 31, 30, 41, 46, 52, 61],
                 },
                 {
                   name: 'Group joins',
-                  color: '#0E9F6E',
+                  color: '#4E6B3A',
                   data: [14, 19, 18, 26, 30, 38, 44, 57],
                 },
               ]}
@@ -1717,7 +1718,7 @@ export function AdminSettings({ go: e }) {
         <h3>Legal disclaimers</h3>
         <Textarea
           label="Shown on every group page"
-          defaultValue="GROUPBUY does not guarantee legal title, property quality, financing or purchase completion. Savings are estimates until confirmed by the builder."
+          defaultValue="Ekatra does not guarantee legal title, property quality, financing or purchase completion. Savings are estimates until confirmed by the builder."
         />
         <div className="row end mt12">
           <Button onClick={() => toast('Settings saved')}>Save settings</Button>

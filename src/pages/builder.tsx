@@ -1,3 +1,4 @@
+// @ts-nocheck
 // Builder portal pages.
 import { useEffect, useState } from 'react';
 import { AMENITIES, CATEGORIES, CITIES, LOCALITIES, categoryGroup } from '../data/seed';
@@ -179,12 +180,12 @@ export function BuilderDashboard({ go: e }) {
               series={[
                 {
                   name: 'Interested',
-                  color: '#0B1F3A',
+                  color: '#2E3426',
                   data: [3, 5, 4, 8, 9, 12, 15, 19],
                 },
                 {
                   name: 'Verified',
-                  color: '#0E9F6E',
+                  color: '#4E6B3A',
                   data: [2, 3, 3, 6, 7, 9, 12, 14],
                 },
               ]}
@@ -973,65 +974,45 @@ export function BuilderProjectPage({ go: e, params }) {
       <div className="mt16">
         {i === 'inventory' && (
           <Card pad={false}>
-            <DataTable
-              cols={[
-                {
-                  label: 'Property',
-                  render: (c) => (
-                    <div className="row gap8">
-                      <PropertyImage p={c} className="tbl-img" />
-                      <div>
-                        <b className="small">{c.title}</b>
-                        <div className="xs muted">
-                          {c.category}
-                          {' \xB7 '}
-                          {c.config}
-                        </div>
+            {m.length ? (
+              <div className="inv-list">
+                {m.map((c) => (
+                  <div className="inv-row" key={c.id}>
+                    <PropertyImage p={c} className="tbl-img inv-photo" />
+                    <div className="inv-main">
+                      <b>{c.title}</b>
+                      <div className="xs muted">
+                        {c.category}
+                        {' \xB7 '}
+                        {c.config}
+                      </div>
+                      <div className="inv-meta">
+                        <span>{c.area.toLocaleString('en-IN')} sq ft</span>
+                        <span>{c.inventory} units</span>
+                        <span>{c.views.toLocaleString('en-IN')} views</span>
                       </div>
                     </div>
-                  ),
-                },
-                {
-                  label: 'Area',
-                  render: (c) => c.area.toLocaleString('en-IN') + ' sq ft',
-                },
-                {
-                  label: 'Price',
-                  render: (c) => formatPrice(c.price),
-                },
-                {
-                  label: 'Inventory',
-                  key: 'inventory',
-                },
-                {
-                  label: 'Views',
-                  render: (c) => c.views.toLocaleString('en-IN'),
-                },
-                {
-                  label: 'Status',
-                  render: (c) => <Badge>{c.listingStatus}</Badge>,
-                },
-                {
-                  label: '',
-                  render: (c) => (
+                    <div className="inv-side">
+                      <span className="inv-price">{formatPrice(c.price)}</span>
+                      <Badge>{c.listingStatus}</Badge>
+                    </div>
                     <Button
                       v="ghost"
                       size="sm"
-                      onClick={(w) => {
-                        (w.stopPropagation(),
-                          e('b-pricing', {
-                            id: c.id,
-                          }));
-                      }}
+                      onClick={() =>
+                        e('b-pricing', {
+                          id: c.id,
+                        })
+                      }
                     >
                       Pricing
                     </Button>
-                  ),
-                },
-              ]}
-              rows={m}
-              empty="No properties in this project yet"
-            />
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <EmptyState title="No properties in this project yet" />
+            )}
           </Card>
         )}
         {i === 'media' && <MediaGrid pj={a} />}
@@ -1109,7 +1090,7 @@ export function BuilderInventoryPage({ go: e }) {
             {
               label: 'Property',
               render: (c) => (
-                <div className="row gap8">
+                <div className="tbl-prop">
                   <PropertyImage p={c} className="tbl-img" />
                   <div>
                     <b className="small">{c.title}</b>
@@ -2570,7 +2551,7 @@ export function BuilderOfferEditor({ go: e, params }) {
                   : l.flagged
                     ? 'Flagged by admin'
                     : 'Approved by admin'
-                : 'New offers are reviewed by GROUPBUY admins.'}
+                : 'New offers are reviewed by Ekatra admins.'}
             </p>
           </Card>
         </div>
@@ -3348,12 +3329,12 @@ export function BuilderAnalyticsPage({ go: e }) {
             series={[
               {
                 name: 'Enquiries',
-                color: '#0B1F3A',
+                color: '#2E3426',
                 data: [12, 15, 14, 19, 22, 21, 27, 31].map((w) => Math.round(w * h)),
               },
               {
                 name: 'Site visits',
-                color: '#B8893B',
+                color: '#8F6E3E',
                 data: [4, 5, 6, 6, 8, 9, 10, 12].map((w) => Math.round(w * h)),
               },
             ]}

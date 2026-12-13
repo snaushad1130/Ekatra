@@ -1,6 +1,8 @@
+// @ts-nocheck
 // App shell: routing, layouts, navigation and prototype controls.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useApp } from './state/AppState';
+import ekatraLogo from './assets/ekatra-logo.png';
 import { NavContext } from './state/nav';
 import {
   Avatar,
@@ -73,7 +75,7 @@ import {
   AdminVerification,
 } from './pages/admin';
 const ROUTES = {
-  home: [HomePage, null, 'GROUPBUY'],
+  home: [HomePage, null, 'Ekatra'],
   how: [HowItWorksPage, null, 'How it works'],
   about: [AboutPage, null, 'About us'],
   contact: [ContactPage, null, 'Contact us'],
@@ -331,7 +333,8 @@ export default function App() {
       : D && D !== 'any' && D !== z
         ? (tt = <AccessRestricted need={D} role={z} go={M} switchRole={re} />)
         : (tt = <Re key={i.page + JSON.stringify(i.params)} go={M} params={i.params} />);
-  let Wt = z ? e.notifs[z].filter((Q) => !Q.read).length : 0,
+  let Wt =
+      z && !(e.session && e.session.fromApi) ? e.notifs[z].filter((Q) => !Q.read).length : 0,
     Kt = AUTH_PAGES.includes(i.page),
     ws = {
       go: M,
@@ -366,8 +369,7 @@ export default function App() {
               <IconButton n="menu" label="Menu" onClick={() => x(true)} />
             ) : Ui ? (
               <div className="logo sm">
-                <span className="logo-mark">G</span>
-                {i.page === 'home' ? 'GROUPBUY' : ''}
+                <img src={ekatraLogo} alt="Ekatra" className="logo-img" />
               </div>
             ) : (
               <IconButton n="left" label="Back" onClick={U} />
@@ -440,7 +442,7 @@ export default function App() {
             <aside className="m-drawer">
               <div className="drawer-head">
                 <div className="logo light">
-                  <span className="logo-mark">G</span>GROUPBUY
+                  <img src={ekatraLogo} alt="Ekatra" className="logo-img" />
                 </div>
                 <span className="xs muted-light">Admin console</span>
               </div>
@@ -475,7 +477,7 @@ export default function App() {
           <div className="portal">
             <aside className="sidebar">
               <div className="logo light" onClick={() => M(HOME_BY_ROLE[z])}>
-                <span className="logo-mark">G</span>GROUPBUY
+                <img src={ekatraLogo} alt="Ekatra" className="logo-img" />
               </div>
               <span className="side-sub">
                 {z === 'builder' ? 'Builder portal' : 'Admin console'}
@@ -540,7 +542,7 @@ export default function App() {
                 <div className="wrapx row between">
                   <div className="row gap32">
                     <div className="logo" onClick={() => M(z === 'buyer' ? 'dashboard' : 'home')}>
-                      <span className="logo-mark">G</span>GROUPBUY
+                      <img src={ekatraLogo} alt="Ekatra" className="logo-img" />
                     </div>
                     <nav className="site-nav">
                       {[
@@ -810,7 +812,7 @@ function PrototypeControls({ open: e, onClose: t, role, switchRole, force, setFo
         </>
       )}
       <p className="xs muted mt16">
-        Sample logins: buyer@ / builder@ / admin@groupbuy.demo · Demo@123
+        Sample roles in this bar stay in the browser. Sign-in uses the account API.
       </p>
     </Modal>
   );

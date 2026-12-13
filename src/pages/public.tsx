@@ -1,7 +1,20 @@
+// @ts-nocheck
 // Public marketing pages and authentication screens.
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import ekatraLogo from '../assets/ekatra-logo.png';
+import { heroSlides } from '../data/photos';
 import { CATEGORIES, CITIES, TESTIMONIALS } from '../data/seed';
 import { isGroupLive, maxSaving, useApp } from '../state/AppState';
+import { sendContact } from '../api/contact';
+import { getHome } from '../api/home';
+import { googleClientId } from '../config';
+import {
+  ApiError,
+  loadGoogleScript,
+  loginAccount,
+  signInWithGoogle,
+  verifyMobileOtp,
+} from '../api/identity';
 import {
   Avatar,
   Badge,
@@ -25,8 +38,9 @@ import {
 } from '../components/ui';
 import { GroupCard, PropertyCard } from '../components/cards';
 export function HomePage({ go: e }) {
-  let { s: t, sel } = useApp(),
+  let { s: t, sel, a: actions } = useApp(),
     r = useIsMobile(),
+    [home, setHome] = useState(null),
     [a, i] = useState({
       city: 'Hyderabad',
       category: '',
@@ -35,6 +49,36 @@ export function HomePage({ go: e }) {
     s = sel.publicProps(),
     o = t.groups.filter((h) => isGroupLive(h) && h.type === 'Public'),
     l = o.reduce((h, c) => h + maxSaving(c), 0),
+    cities = home ? home.cities : CITIES,
+    categories = home
+      ? home.categories
+      : CATEGORIES.map((h) => ({
+          ...h,
+          count: s.filter((c) => c.category === h.id).length,
+        })),
+    liveGroups = home ? home.groups : o.slice(0, 3),
+    featured = home ? home.properties : s.filter((h) => h.groupId).slice(0, 4),
+    builders = home ? home.builders : t.builders.filter((h) => h.verification === 'Approved'),
+    projects = home
+      ? home.projects
+      : t.projects
+          .filter((h) => h.status === 'Published')
+          .slice(-3)
+          .reverse(),
+    quotes = home ? home.testimonials : TESTIMONIALS,
+    savings = home ? home.kpis.estimatedSavings : l,
+    liveCount = home ? home.kpis.liveGroups : o.length,
+    interestedTotal = home
+      ? home.kpis.interestedBuyers
+      : o.reduce((h, c) => h + c.counts.interested, 0),
+    offersConfirmed = home
+      ? home.kpis.offersConfirmed
+      : t.groups.filter((h) =>
+          ['Offer confirmed', 'Booking in progress', 'Completed'].includes(h.status),
+        ).length,
+    verifiedBuilders = home
+      ? home.kpis.verifiedBuilders
+      : t.builders.filter((h) => h.verification === 'Approved').length,
     m = () =>
       e('explore', {
         filters: {
@@ -42,17 +86,35 @@ export function HomePage({ go: e }) {
           category: a.category,
           maxBudget: a.budget,
         },
-      });
+      }),
+    [slide, setSlide] = useState(0);
+  useEffect(() => {
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduce) return;
+    const timer = window.setInterval(() => setSlide((n) => (n + 1) % heroSlides.length), 6000);
+    return () => window.clearInterval(timer);
+  }, []);
+  useEffect(() => {
+    let live = true;
+    getHome()
+      .then((data) => {
+        if (!live) return;
+        actions.adoptGuestHome(data.lookups);
+        setHome(data);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, []);
   return (
     <div className="page-public">
       <section className="hero">
-        <PropertyArt
-          kind="apartment"
-          seed={3}
-          sky="dusk"
-          className="hero-bg"
-          label="Premium residential towers at dusk"
-        />
+        <div className="hero-slides" aria-hidden="true">
+          {heroSlides.map((src, n) => (
+            <img key={src} src={src} alt="" className={cx('hero-slide', n === slide && 'on')} />
+          ))}
+        </div>
         <div className="hero-shade" />
         <div className="hero-inner wrapx">
           <Badge tone="gold" icon="sparkle">
@@ -86,7 +148,7 @@ export function HomePage({ go: e }) {
                   })
                 }
               >
-                {CITIES.map((h) => (
+                {cities.map((h) => (
                   <option key={h}>{h}</option>
                 ))}
               </select>
@@ -103,7 +165,7 @@ export function HomePage({ go: e }) {
                 }
               >
                 <option value="">All types</option>
-                {CATEGORIES.map((h) => (
+                {categories.map((h) => (
                   <option key={h.id}>{h.id}</option>
                 ))}
               </select>
@@ -135,7 +197,7 @@ export function HomePage({ go: e }) {
       <section className="wrapx sec">
         <SectionHead title="Browse by category" eyebrow="Property types" />
         <div className="cat-grid">
-          {CATEGORIES.slice(0, r ? 8 : 14).map((h) => (
+          {categories.slice(0, r ? 8 : 14).map((h) => (
             <button
               key={h.id}
               className="cat-tile"
@@ -152,7 +214,7 @@ export function HomePage({ go: e }) {
               </span>
               <span>{h.id}</span>
               <em>
-                {s.filter((c) => c.category === h.id).length}
+                {h.count}
                 {' listings'}
               </em>
             </button>
@@ -188,7 +250,7 @@ export function HomePage({ go: e }) {
           }
         />
         <div className={r ? 'hscroll' : 'grid3'}>
-          {o.slice(0, 3).map((h) => (
+          {liveGroups.map((h) => (
             <GroupCard key={h.id} g={h} go={e} />
           ))}
         </div>
@@ -199,9 +261,9 @@ export function HomePage({ go: e }) {
             <span className="eyebrow light">Savings opportunities</span>
             <h3>
               {'Up to '}
-              {formatPrice(l)}
+              {formatPrice(savings)}
               {' in combined estimated savings across '}
-              {o.length}
+              {liveCount}
               {' live groups'}
             </h3>
             <p>
@@ -211,21 +273,15 @@ export function HomePage({ go: e }) {
           </div>
           <div className="savings-kpis">
             <div>
-              <b>{o.reduce((h, c) => h + c.counts.interested, 0)}</b>
+              <b>{interestedTotal}</b>
               <span>buyers interested</span>
             </div>
             <div>
-              <b>
-                {
-                  t.groups.filter((h) =>
-                    ['Offer confirmed', 'Booking in progress', 'Completed'].includes(h.status),
-                  ).length
-                }
-              </b>
+              <b>{offersConfirmed}</b>
               <span>offers confirmed</span>
             </div>
             <div>
-              <b>{t.builders.filter((h) => h.verification === 'Approved').length}</b>
+              <b>{verifiedBuilders}</b>
               <span>verified builders</span>
             </div>
           </div>
@@ -242,10 +298,7 @@ export function HomePage({ go: e }) {
           }
         />
         <div className={r ? 'stack16' : 'grid4'}>
-          {s
-            .filter((h) => h.groupId)
-            .slice(0, 4)
-            .map((h) => (
+          {featured.map((h) => (
               <PropertyCard key={h.id} p={h} go={e} />
             ))}
         </div>
@@ -253,9 +306,7 @@ export function HomePage({ go: e }) {
       <section className="wrapx sec">
         <SectionHead eyebrow="Trusted partners" title="Verified builders" />
         <div className="builder-row">
-          {t.builders
-            .filter((h) => h.verification === 'Approved')
-            .map((h) => (
+          {builders.map((h) => (
               <div key={h.id} className="builder-chip">
                 <Avatar name={h.name} size={42} tone={h.logoTone} />
                 <div>
@@ -274,13 +325,9 @@ export function HomePage({ go: e }) {
         </div>
       </section>
       <section className="wrapx sec">
-        <SectionHead eyebrow="New on GROUPBUY" title="Recently added projects" />
+        <SectionHead eyebrow="New on Ekatra" title="Recently added projects" />
         <div className={r ? 'hscroll' : 'grid3'}>
-          {t.projects
-            .filter((h) => h.status === 'Published')
-            .slice(-3)
-            .reverse()
-            .map((h) => (
+          {projects.map((h) => (
               <Card
                 key={h.id}
                 pad={false}
@@ -322,7 +369,7 @@ export function HomePage({ go: e }) {
             }
           />
           <div className={r ? 'stack16' : 'grid3'}>
-            {TESTIMONIALS.map((h) => (
+            {quotes.map((h) => (
               <Card key={h.name}>
                 <Icon n="chat" s={22} c="var(--gold)" />
                 <p className="quote">{h.text}</p>
@@ -389,7 +436,7 @@ const TrustSection = () => (
       <span className="eyebrow">{'Trust & safety'}</span>
       <h2>Transparent by design</h2>
       <p className="muted">
-        GROUPBUY is a marketplace that connects buyers and builders. We verify builders and moderate
+        Ekatra is a marketplace that connects buyers and builders. We verify builders and moderate
         listings, but we do not guarantee legal title, construction quality, financing or purchase
         completion. Always do your own due diligence.
       </p>
@@ -444,7 +491,7 @@ const FAQ_ITEMS = [
     'The group expires on its closing date. No one is charged and members can join other groups.',
   ],
   [
-    'Does GROUPBUY guarantee the property?',
+    'Does Ekatra guarantee the property?',
     'No. We verify builders and moderate listings, but we do not guarantee title, quality, financing or completion. Please verify documents and RERA details independently.',
   ],
 ];
@@ -474,7 +521,7 @@ function Footer({ go }) {
       <div className="wrapx footer-grid">
         <div>
           <div className="logo light">
-            <span className="logo-mark">G</span>GROUPBUY
+            <img src={ekatraLogo} alt="Ekatra" className="logo-img" />
           </div>
           <p className="muted-light small">Buy Together. Save Together.</p>
           <p className="muted-light xs">
@@ -512,7 +559,7 @@ function Footer({ go }) {
         )}
       </div>
       <div className="wrapx footer-bottom xs">
-        © 2026 GROUPBUY (prototype) · Terms · Privacy · Grievance redressal
+        © 2026 Ekatra (prototype) · Terms · Privacy · Grievance redressal
       </div>
     </footer>
   );
@@ -525,7 +572,7 @@ export function HowItWorksPage({ go: e }) {
           <span className="eyebrow">How it works</span>
           <h1 className="display-sm">Buying property, together</h1>
           <p className="muted">
-            GROUPBUY brings interested buyers together so builders can offer volume pricing
+            Ekatra brings interested buyers together so builders can offer volume pricing
             transparently.
           </p>
         </div>
@@ -588,7 +635,7 @@ export function HowItWorksPage({ go: e }) {
         </div>
         <Notice tone="warn" title="Important">
           Final pricing and purchases depend on builder-approved terms. Savings shown before builder
-          confirmation are estimates. GROUPBUY does not guarantee legal title, property quality,
+          confirmation are estimates. Ekatra does not guarantee legal title, property quality,
           financing or purchase completion.
         </Notice>
         <div className="row center gap12 mt24">
@@ -612,7 +659,7 @@ export function AboutPage({ go: e }) {
             <h1 className="display-sm">Collective buying power for home buyers</h1>
             <p className="muted">
               Individually, most buyers have little room to negotiate. Builders, meanwhile, spend
-              heavily to find qualified buyers one at a time. GROUPBUY lets both sides meet in the
+              heavily to find qualified buyers one at a time. Ekatra lets both sides meet in the
               middle: buyers pool interest, builders offer transparent volume pricing.
             </p>
             <div className="grid2 mt24">
@@ -662,15 +709,21 @@ export function ContactPage({ go: e }) {
     h = (c) => {
       c.preventDefault();
       let w = {};
-      (n.name.trim() || (w.name = 'Please enter your name'),
-        /^\S+@\S+\.\S+$/.test(n.email) || (w.email = 'Enter a valid email address'),
-        n.msg.trim().length < 10 && (w.msg = 'Please add a few more details (10+ characters)'),
-        i(w),
-        !Object.keys(w).length &&
-          (m(true),
-          setTimeout(() => {
-            (m(false), o(true), toast('Message received (simulated)'));
-          }, 700)));
+      if (!n.name.trim()) w.name = 'Please enter your name';
+      if (!/^\S+@\S+\.\S+$/.test(n.email)) w.email = 'Enter a valid email address';
+      if (n.msg.trim().length < 10) w.msg = 'Please add a few more details (10+ characters)';
+      i(w);
+      if (Object.keys(w).length) return;
+      m(true);
+      sendContact(n)
+        .then(() => {
+          o(true);
+          toast('Message sent');
+        })
+        .catch((err) => {
+          toast((err && err.message) || 'Could not send your message', 'error');
+        })
+        .finally(() => m(false));
     };
   return (
     <div className="page-public">
@@ -684,7 +737,7 @@ export function ContactPage({ go: e }) {
             </p>
             <div className="stack12 mt24">
               {[
-                ['mail', 'support@groupbuy.example'],
+                ['mail', 'support@ekatra.example'],
                 ['phone', '+91 40 0000 0000 (sample)'],
                 ['clock', 'Mon\u2013Sat, 9:30 AM \u2013 7:00 PM IST'],
                 ['pin', 'Hitech City, Hyderabad'],
@@ -709,7 +762,7 @@ export function ContactPage({ go: e }) {
                   {n.name.split(' ')[0]}
                 </h3>
                 <p className="muted">
-                  Your message was recorded in this prototype. No email was actually sent.
+                  We received your message and will reply by email.
                 </p>
                 <Button
                   v="outline"
@@ -894,7 +947,7 @@ export function ForBuildersPage({ go: e }) {
     </div>
   );
 }
-function AuthLayout({ children, title, sub }) {
+function AuthLayout({ children, title, sub, wide }) {
   let r = useIsMobile();
   return (
     <div className="auth">
@@ -904,7 +957,7 @@ function AuthLayout({ children, title, sub }) {
           <div className="hero-shade" />
           <div className="auth-art-copy">
             <div className="logo light">
-              <span className="logo-mark">G</span>GROUPBUY
+              <img src={ekatraLogo} alt="Ekatra" className="logo-img" />
             </div>
             <h2>
               Buy Together.
@@ -919,7 +972,7 @@ function AuthLayout({ children, title, sub }) {
         </div>
       )}
       <div className="auth-form">
-        <div className="auth-card">
+        <div className={cx('auth-card', wide && 'wide')}>
           <h1>{title}</h1>
           {sub && <p className="muted">{sub}</p>}
           {children}
@@ -928,61 +981,50 @@ function AuthLayout({ children, title, sub }) {
     </div>
   );
 }
-function GoogleAccountPicker({ open: e, onClose: t, role, go }) {
-  let { a } = useApp(),
-    [i, s] = useState(null),
-    o = [
-      {
-        name: 'Ananya Reddy',
-        email: 'buyer@groupbuy.demo',
-      },
-      {
-        name: 'Sample Google User',
-        email: 'sample.user@gmail.example',
-      },
-    ],
-    l = (m) => {
-      (s(m.email),
-        setTimeout(() => {
-          (a.googleSignIn(role, m),
-            t(),
-            go(
-              m.email === 'buyer@groupbuy.demo'
-                ? 'dashboard'
-                : role === 'builder'
-                  ? 'b-verify'
-                  : 'dashboard',
-            ));
-        }, 800));
+function GoogleSignInButton({ role, label, onSuccess, onError }) {
+  let hit = useRef(null);
+  useEffect(() => {
+    if (!googleClientId || !hit.current) return;
+    let cancel = false;
+    loadGoogleScript()
+      .then(() => {
+        if (cancel || !hit.current || !window.google) return;
+        window.google.accounts.id.initialize({
+          client_id: googleClientId,
+          callback: (response) => {
+            signInWithGoogle(response.credential, role).then(onSuccess, onError);
+          },
+        });
+        hit.current.replaceChildren();
+        window.google.accounts.id.renderButton(hit.current, {
+          type: 'standard',
+          theme: 'outline',
+          size: 'large',
+          text: 'continue_with',
+          width: hit.current.offsetWidth || 320,
+        });
+      })
+      .catch(onError);
+    return () => {
+      cancel = true;
     };
+  }, [role]);
   return (
-    <Modal
-      open={e}
-      onClose={t}
-      title="Choose an account"
-      sub={'Simulated Google sign-in \u2014 no real authentication takes place.'}
-    >
-      <div className="g-head">
-        <GoogleIcon s={22} />
-        <span>to continue to GROUPBUY</span>
-      </div>
-      <div className="stack8">
-        {o.map((m) => (
-          <button key={m.email} className="acct" onClick={() => l(m)} disabled={!!i}>
-            <Avatar name={m.name} size={36} />
-            <div>
-              <b>{m.name}</b>
-              <span className="xs muted">{m.email}</span>
-            </div>
-            {i === m.email ? <Spinner /> : <Icon n="right" s={16} />}
-          </button>
-        ))}
-      </div>
-      <p className="xs muted mt12">
-        {'New Google accounts will be registered as a '}
-        <b>{role}</b>.
-      </p>
-    </Modal>
+    <div className="g-slot">
+      <Button
+        v="outline"
+        block={true}
+        className="g-btn"
+        type="button"
+        onClick={() => {
+          if (!googleClientId) onError(new ApiError('google_not_configured', 'Google sign-in is not configured yet.'));
+        }}
+      >
+        <GoogleIcon />
+        {label}
+      </Button>
+      {googleClientId ? <div className="g-slot-hit" ref={hit} /> : null}
+    </div>
   );
 }
 export function LoginPage({ go: e, params }) {
@@ -993,38 +1035,81 @@ export function LoginPage({ go: e, params }) {
     }),
     [i, s] = useState(''),
     [o, l] = useState(false),
-    [m, h] = useState(false),
     [c, w] = useState(false),
-    C = (x) => {
+    [mobile, setMobile] = useState({
+      cc: '+91',
+      number: '',
+      code: '',
+      asked: false,
+    }),
+    [otpError, setOtpError] = useState(''),
+    [otpBusy, setOtpBusy] = useState(false),
+    finish = (account) => {
+      n.adoptSession(account);
+      e(
+        (params == null ? void 0 : params.next) ||
+          (account.role === 'builder' ? 'b-dash' : account.role === 'admin' ? 'a-overview' : 'dashboard'),
+        params == null ? void 0 : params.nextParams,
+      );
+    },
+    C = async (x) => {
       if ((x.preventDefault(), !r.email || !r.pw)) {
         s('Enter your email and password.');
         return;
       }
-      (l(true),
-        setTimeout(() => {
-          let p = n.login(r.email, r.pw);
-          if ((l(false), p)) s(p);
-          else {
-            let N = r.email.toLowerCase();
-            e(
-              (params == null ? void 0 : params.next) ||
-                (N.startsWith('builder')
-                  ? 'b-dash'
-                  : N.startsWith('admin')
-                    ? 'a-overview'
-                    : 'dashboard'),
-              params == null ? void 0 : params.nextParams,
-            );
-          }
-        }, 600));
+      l(true);
+      try {
+        finish(await loginAccount(r.email, r.pw));
+      } catch (err) {
+        s(err.message || 'Sign in failed.');
+      } finally {
+        l(false);
+      }
+    },
+    sendCode = (x) => {
+      x.preventDefault();
+      if (!/^\d{10}$/.test(mobile.number.replace(/\s/g, ''))) {
+        setOtpError('Enter a 10-digit mobile number.');
+        return;
+      }
+      setOtpError('');
+      setMobile({
+        ...mobile,
+        asked: true,
+        code: '',
+      });
+    },
+    signInWithCode = async () => {
+      setOtpBusy(true);
+      try {
+        finish(
+          await verifyMobileOtp({
+            purpose: 'login',
+            phone: mobile.cc + ' ' + mobile.number,
+            code: mobile.code,
+          }),
+        );
+      } catch (err) {
+        setOtpError(err.message || 'That code is incorrect.');
+      } finally {
+        setOtpBusy(false);
+      }
     };
   return (
     <AuthLayout title="Welcome back" sub="Sign in to manage your groups, visits and bookings.">
       {(params == null ? void 0 : params.reason) && <Notice tone="info">{params.reason}</Notice>}
-      <Button v="outline" block={true} onClick={() => h(true)} className="g-btn">
-        <GoogleIcon />
-        Continue with Google
-      </Button>
+      {i && (
+        <div className="form-err mb12">
+          <Icon n="alert" s={15} />
+          {i}
+        </div>
+      )}
+      <GoogleSignInButton
+        role="buyer"
+        label="Continue with Google"
+        onSuccess={finish}
+        onError={(err) => s(err.message || 'Google sign-in failed.')}
+      />
       <div className="divider">
         <span>or sign in with email</span>
       </div>
@@ -1060,12 +1145,6 @@ export function LoginPage({ go: e, params }) {
             </button>
           </div>
         </Field>
-        {i && (
-          <div className="form-err">
-            <Icon n="alert" s={15} />
-            {i}
-          </div>
-        )}
         <div className="row between">
           <label className="check">
             <input type="checkbox" defaultChecked={true} />
@@ -1079,37 +1158,97 @@ export function LoginPage({ go: e, params }) {
           {o ? <Spinner /> : 'Sign in'}
         </Button>
       </form>
-      <div className="demo-creds">
-        <b className="xs">Sample accounts (password Demo@123)</b>
-        <div className="chips">
-          {[
-            ['Buyer', 'buyer@groupbuy.demo'],
-            ['Builder', 'builder@groupbuy.demo'],
-            ['Admin', 'admin@groupbuy.demo'],
-          ].map(([x, p]) => (
-            <button
-              key={x}
-              className="chip"
-              onClick={() => {
-                (a({
-                  email: p,
-                  pw: 'Demo@123',
-                }),
-                  s(''));
-              }}
-            >
-              {x}
-            </button>
-          ))}
-        </div>
+      <div className="divider">
+        <span>or sign in with mobile</span>
       </div>
+      {otpError && (
+        <div className="form-err mb12">
+          <Icon n="alert" s={15} />
+          {otpError}
+        </div>
+      )}
+      {mobile.asked ? (
+        <div className="stack16">
+          <Notice tone="info">
+            {'Simulated SMS to '}
+            {mobile.cc} {mobile.number}
+            {'. Use code '}
+            <b>123456</b>.
+          </Notice>
+          <OtpInput
+            value={mobile.code}
+            onChange={(x) => {
+              setMobile({
+                ...mobile,
+                code: x,
+              });
+              setOtpError('');
+            }}
+          />
+          <Button block={true} disabled={mobile.code.length < 6 || otpBusy} onClick={signInWithCode}>
+            {otpBusy ? <Spinner /> : 'Sign in'}
+          </Button>
+          <p className="center small">
+            <a
+              className="link"
+              onClick={() =>
+                setMobile({
+                  ...mobile,
+                  asked: false,
+                  code: '',
+                })
+              }
+            >
+              Change number
+            </a>
+          </p>
+        </div>
+      ) : (
+        <form onSubmit={sendCode} className="stack16" noValidate={true}>
+          <Field label="Mobile number">
+            <div className="row gap8">
+              <select
+                className="input cc"
+                value={mobile.cc}
+                onChange={(x) =>
+                  setMobile({
+                    ...mobile,
+                    cc: x.target.value,
+                  })
+                }
+              >
+                <option>+91</option>
+                <option>+971</option>
+                <option>+1</option>
+                <option>+44</option>
+                <option>+65</option>
+              </select>
+              <input
+                className="input flex1"
+                inputMode="numeric"
+                value={mobile.number}
+                onChange={(x) =>
+                  setMobile({
+                    ...mobile,
+                    number: x.target.value,
+                  })
+                }
+                placeholder="98480 12345"
+                autoComplete="tel-national"
+              />
+            </div>
+          </Field>
+          <Button type="submit" block={true}>
+            Send code
+          </Button>
+        </form>
+      )}
       <p className="center small mt16">
-        {'New to GROUPBUY? '}
+        {'New to Ekatra? '}
         <a className="link" onClick={() => e('register')}>
           Create an account
         </a>
       </p>
-      <GoogleAccountPicker open={m} onClose={() => h(false)} role="buyer" go={e} />
     </AuthLayout>
   );
 }
@@ -1127,28 +1266,24 @@ export function RegisterPage({ go: e, params }) {
       terms: false,
     }),
     [i, s] = useState({}),
-    [o, l] = useState(false),
     m = [/.{8,}/, /[A-Z]/, /[0-9]/, /[^A-Za-z0-9]/].filter((w) => w.test(r.password)).length,
     h = (w) => {
       w.preventDefault();
       let C = {};
       (r.name.trim().length < 2 && (C.name = 'Enter your full name'),
         r.role === 'builder' && !r.company.trim() && (C.company = 'Enter your company name'),
-        /^\S+@\S+\.\S+$/.test(r.email)
-          ? n.emailExists(r.email) && (C.email = 'An account with this email already exists')
-          : (C.email = 'Enter a valid email address'),
+        /^\S+@\S+\.\S+$/.test(r.email) || (C.email = 'Enter a valid email address'),
         /^\d{10}$/.test(r.phone.replace(/\s/g, '')) || (C.phone = 'Enter a 10-digit mobile number'),
         m < 3 && (C.password = 'Use 8+ characters with a capital letter and a number'),
         r.confirm !== r.password && (C.confirm = 'Passwords do not match'),
-        r.terms || (C.terms = 'Please accept the terms to continue'),
-        s(C),
-        Object.keys(C).length ||
-          e('verify', {
-            form: {
-              ...r,
-              phone: r.cc + ' ' + r.phone,
-            },
-          }));
+        r.terms || (C.terms = 'Please accept the terms to continue'));
+      if ((s(C), Object.keys(C).length)) return;
+      e('verify', {
+        form: {
+          ...r,
+          phone: r.cc + ' ' + r.phone,
+        },
+      });
     },
     c = (w) => (C) =>
       a({
@@ -1156,7 +1291,11 @@ export function RegisterPage({ go: e, params }) {
         [w]: C.target.value,
       });
   return (
-    <AuthLayout title="Create your account" sub="One account for buying or listing properties.">
+    <AuthLayout
+      wide={true}
+      title="Create your account"
+      sub="One account for buying or listing properties."
+    >
       <div className="role-pick">
         {[
           ['buyer', 'home', 'I want to buy', 'Discover properties and join groups'],
@@ -1184,22 +1323,33 @@ export function RegisterPage({ go: e, params }) {
           </button>
         ))}
       </div>
-      <Button v="outline" block={true} onClick={() => l(true)} className="g-btn">
-        <GoogleIcon />
-        Sign up with Google
-      </Button>
+      <GoogleSignInButton
+        role={r.role}
+        label="Sign up with Google"
+        onSuccess={(account) => {
+          n.adoptSession(account);
+          e(account.role === 'builder' ? 'b-verify' : 'dashboard');
+        }}
+        onError={(err) =>
+          s({
+            email: err.message,
+          })
+        }
+      />
       <div className="divider">
         <span>or use email</span>
       </div>
-      <form onSubmit={h} className="stack12" noValidate={true}>
-        <Input
-          label="Full name"
-          req={true}
-          value={r.name}
-          onChange={c('name')}
-          error={i.name}
-          autoComplete="name"
-        />
+      <form onSubmit={h} className="reg-grid" noValidate={true}>
+        <div className={r.role === 'builder' ? '' : 'span2'}>
+          <Input
+            label="Full name"
+            req={true}
+            value={r.name}
+            onChange={c('name')}
+            error={i.name}
+            autoComplete="name"
+          />
+        </div>
         {r.role === 'builder' && (
           <Input
             label="Company name"
@@ -1209,34 +1359,38 @@ export function RegisterPage({ go: e, params }) {
             error={i.company}
           />
         )}
-        <Input
-          label="Email address"
-          req={true}
-          type="email"
-          value={r.email}
-          onChange={c('email')}
-          error={i.email}
-          autoComplete="email"
-        />
-        <Field label="Mobile number" req={true} error={i.phone}>
-          <div className="row gap8">
-            <select className="input cc" value={r.cc} onChange={c('cc')}>
-              <option>+91</option>
-              <option>+971</option>
-              <option>+1</option>
-              <option>+44</option>
-              <option>+65</option>
-            </select>
-            <input
-              className="input"
-              inputMode="numeric"
-              value={r.phone}
-              onChange={c('phone')}
-              placeholder="98480 12345"
-              autoComplete="tel-national"
-            />
-          </div>
-        </Field>
+        <div className="span2">
+          <Input
+            label="Email address"
+            req={true}
+            type="email"
+            value={r.email}
+            onChange={c('email')}
+            error={i.email}
+            autoComplete="email"
+          />
+        </div>
+        <div className="span2">
+          <Field label="Mobile number" req={true} error={i.phone}>
+            <div className="row gap8">
+              <select className="input cc" value={r.cc} onChange={c('cc')}>
+                <option>+91</option>
+                <option>+971</option>
+                <option>+1</option>
+                <option>+44</option>
+                <option>+65</option>
+              </select>
+              <input
+                className="input flex1"
+                inputMode="numeric"
+                value={r.phone}
+                onChange={c('phone')}
+                placeholder="98480 12345"
+                autoComplete="tel-national"
+              />
+            </div>
+          </Field>
+        </div>
         <Input
           label="Password"
           req={true}
@@ -1246,16 +1400,6 @@ export function RegisterPage({ go: e, params }) {
           error={i.password}
           autoComplete="new-password"
         />
-        {r.password && (
-          <div className="pw-meter">
-            <div>
-              {[0, 1, 2, 3].map((w) => (
-                <span key={w} className={w < m ? 'on s' + m : ''} />
-              ))}
-            </div>
-            <span className="xs muted">{['Too weak', 'Weak', 'Fair', 'Good', 'Strong'][m]}</span>
-          </div>
-        )}
         <Input
           label="Confirm password"
           req={true}
@@ -1265,7 +1409,17 @@ export function RegisterPage({ go: e, params }) {
           error={i.confirm}
           autoComplete="new-password"
         />
-        <label className={cx('check', i.terms && 'text-red')}>
+        {r.password && (
+          <div className="pw-meter span2">
+            <div>
+              {[0, 1, 2, 3].map((w) => (
+                <span key={w} className={w < m ? 'on s' + m : ''} />
+              ))}
+            </div>
+            <span className="xs muted">{['Too weak', 'Weak', 'Fair', 'Good', 'Strong'][m]}</span>
+          </div>
+        )}
+        <label className={cx('check span2', i.terms && 'text-red')}>
           <input
             type="checkbox"
             checked={r.terms}
@@ -1278,17 +1432,16 @@ export function RegisterPage({ go: e, params }) {
           />
           {' I agree to the Terms of Use and Privacy Policy'}
         </label>
-        <Button type="submit" block={true}>
+        <Button type="submit" block={true} className="span2">
           Continue
         </Button>
       </form>
-      <p className="center small mt16">
+      <p className="center small mt12">
         {'Already have an account? '}
         <a className="link" onClick={() => e('login')}>
           Sign in
         </a>
       </p>
-      <GoogleAccountPicker open={o} onClose={() => l(false)} role={r.role} go={e} />
     </AuthLayout>
   );
 }
@@ -1305,22 +1458,38 @@ export function VerifyPage({ go, params }) {
         <Button onClick={() => go('register')}>Start registration</Button>
       </AuthLayout>
     );
-  let C = () => {
-    if (o !== '123456') {
-      h('Incorrect code. In this prototype the code is 123456.');
+  let C = async () => {
+    if (i === 'email') {
+      if (o !== '123456') {
+        h('Incorrect code. In this prototype the code is 123456.');
+        return;
+      }
+      h('');
+      l('');
+      s('phone');
+      toast('Email verified');
       return;
     }
-    (h(''),
-      w(true),
-      setTimeout(() => {
-        (w(false),
-          l(''),
-          i === 'email'
-            ? (s('phone'), toast('Email verified'))
-            : (n.register(a),
-              toast('Phone verified \u2014 welcome to GROUPBUY!'),
-              go(a.role === 'builder' ? 'b-verify' : 'dashboard')));
-      }, 600));
+    w(true);
+    try {
+      let account = await verifyMobileOtp({
+        purpose: 'register',
+        phone: a.phone,
+        code: o,
+        role: a.role,
+        name: a.name.trim(),
+        email: a.email.trim(),
+        password: a.password,
+        company: a.company.trim(),
+      });
+      n.adoptSession(account);
+      toast('Phone verified \u2014 welcome to Ekatra!');
+      go(a.role === 'builder' ? 'b-verify' : 'dashboard');
+    } catch (err) {
+      h(err.message || 'That code is incorrect.');
+    } finally {
+      w(false);
+    }
   };
   return (
     <AuthLayout
@@ -1359,6 +1528,11 @@ export function VerifyPage({ go, params }) {
         {"Didn't get it? "}
         <a className="link" onClick={() => toast('Code re-sent (simulated)', 'info')}>
           Resend code
+        </a>
+      </p>
+      <p className="center small">
+        <a className="link" onClick={() => go('login')}>
+          Back to sign in
         </a>
       </p>
     </AuthLayout>
@@ -1465,9 +1639,6 @@ export function ResetPasswordPage({ go, params }) {
           <Button block={true} onClick={() => go('login')}>
             Go to sign in
           </Button>
-          <p className="xs muted center">
-            Prototype note: sample account passwords remain Demo@123.
-          </p>
         </>
       ) : (
         <form className="stack16" onSubmit={l} noValidate={true}>

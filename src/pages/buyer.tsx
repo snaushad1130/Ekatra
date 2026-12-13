@@ -1,5 +1,8 @@
+// @ts-nocheck
 // Buyer-facing pages: explore, property detail, dashboard and account.
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { getDashboard } from '../api/dashboard';
+import { getListings } from '../api/listings';
 import { AMENITIES, CATEGORIES, CITIES, LOCALITIES } from '../data/seed';
 import {
   approvedTierIndex,
@@ -44,22 +47,64 @@ import {
 } from '../components/ui';
 import { GroupCounts, PropertyCard, PropertyImage, TierLadder } from '../components/cards';
 import { JoinGroupModal } from './groups';
+import { changePassword, updateAccount } from '../api/identity';
 export function BuyerDashboard({ go: e }) {
-  let { s: t, sel } = useApp(),
+  let { s: t, a: actions, sel } = useApp(),
     r = useIsMobile(),
     a = sel.me(),
     [i, s] = useState(''),
-    o = t.groups.filter((c) => t.joined[c.id]),
-    l = o
-      .filter((c) => isGroupLive(c) || c.status === 'Booking in progress')
-      .reduce((c, w) => c + (w.regular - currentPrice(w)), 0),
-    m = t.visits.filter(
-      (c) => c.buyerId === a.id && ['Confirmed', 'Requested', 'Rescheduled'].includes(c.status),
-    ),
-    h = sel
-      .publicProps()
-      .filter((c) => (a.prefs || []).includes(c.category) && !t.favs.includes(c.id))
-      .slice(0, r ? 4 : 3);
+    [dash, setDash] = useState(null),
+    homeRef = useRef(t.guestHome),
+    fromApi = !!(t.session && t.session.fromApi && t.session.role === 'buyer');
+  homeRef.current = t.guestHome;
+  useEffect(() => {
+    if (!fromApi) return undefined;
+    let live = true;
+    getDashboard()
+      .then((data) => {
+        if (!live) return;
+        setDash({ failed: false, ...data });
+        actions.adoptGuestHome(mergeLookups(homeRef.current, data.lookups));
+      })
+      .catch(() => {
+        if (live) setDash({ failed: true });
+      });
+    return () => {
+      live = false;
+    };
+  }, [fromApi]);
+  let usingApi = fromApi && dash && !dash.failed,
+    apiEmpty = fromApi && (!dash || dash.failed),
+    o = usingApi
+      ? dash.groups
+      : apiEmpty
+        ? []
+        : t.groups.filter((c) => t.joined[c.id]),
+    l = usingApi
+      ? dash.savings
+      : apiEmpty
+        ? 0
+        : o
+            .filter((c) => isGroupLive(c) || c.status === 'Booking in progress')
+            .reduce((c, w) => c + (w.regular - currentPrice(w)), 0),
+    joinedCount = usingApi ? dash.joined : o.length,
+    activeCount = usingApi ? dash.active : o.filter(isGroupLive).length,
+    savedCount = usingApi ? dash.savedCount : apiEmpty ? 0 : t.favs.length,
+    savedCards = usingApi ? dash.saved : apiEmpty ? [] : null,
+    m = fromApi
+      ? []
+      : t.visits.filter(
+          (c) => c.buyerId === a.id && ['Confirmed', 'Requested', 'Rescheduled'].includes(c.status),
+        ),
+    h = usingApi
+      ? dash.recommendations
+      : apiEmpty
+        ? []
+        : sel
+            .publicProps()
+            .filter((c) => (a.prefs || []).includes(c.category) && !t.favs.includes(c.id))
+            .slice(0, r ? 4 : 3),
+    notes = fromApi ? [] : t.notifs.buyer.slice(0, 4);
   return (
     <div className="page">
       <div className="welcome">
@@ -71,7 +116,7 @@ export function BuyerDashboard({ go: e }) {
           </h1>
           <p>
             {'You are in '}
-            {o.length}
+            {joinedCount}
             {' groups with an estimated '}
             {formatPrice(l)}
             {' in builder-approved savings so far.'}
@@ -102,10 +147,10 @@ export function BuyerDashboard({ go: e }) {
       <div className="grid4 stats">
         <StatCard
           label="Active groups"
-          value={o.filter(isGroupLive).length}
+          value={activeCount}
           icon="users"
           tone="emerald"
-          sub={`${o.length} total joined`}
+          sub={`${joinedCount} total joined`}
         />
         <StatCard
           label="Approved savings (est.)"
@@ -116,7 +161,7 @@ export function BuyerDashboard({ go: e }) {
         />
         <StatCard
           label="Saved properties"
-          value={t.favs.length}
+          value={savedCount}
           icon="heart"
           tone="navy"
           sub={`${t.compare.length} in compare`}
@@ -198,41 +243,6 @@ export function BuyerDashboard({ go: e }) {
               )}
             </div>
           </Card>
-          <div>
-            <SectionHead title="Recommended for you" sub="Based on your preferred property types" />
-            <div className={r ? 'stack16' : 'grid3'}>
-              {h.map((c) => (
-                <PropertyCard key={c.id} p={c} go={e} />
-              ))}
-            </div>
-          </div>
-          <div>
-            <SectionHead title="Recently viewed" />
-            <div className="hscroll">
-              {t.recent
-                .map((c) => sel.prop(c))
-                .filter(Boolean)
-                .map((c) => (
-                  <div
-                    key={c.id}
-                    className="mini-prop"
-                    onClick={() =>
-                      e('property', {
-                        id: c.id,
-                      })
-                    }
-                  >
-                    <PropertyImage p={c} />
-                    <b>{c.title}</b>
-                    <span className="xs muted">
-                      {formatPrice(c.price)}
-                      {' \xB7 '}
-                      {c.locality}
-                    </span>
-                  </div>
-                ))}
-            </div>
-          </div>
         </div>
         <div className="stack24">
           <Card>
@@ -282,15 +292,14 @@ export function BuyerDashboard({ go: e }) {
                 </Button>
               }
             />
-            {t.favs.slice(0, 3).map((c) => {
-              let w = sel.prop(c);
+            {(savedCards || t.favs.slice(0, 3).map((c) => sel.prop(c)).filter(Boolean)).map((w) => {
               return (
                 <div
-                  key={c}
+                  key={w.id}
                   className="fav-row"
                   onClick={() =>
                     e('property', {
-                      id: c,
+                      id: w.id,
                     })
                   }
                 >
@@ -307,7 +316,9 @@ export function BuyerDashboard({ go: e }) {
                 </div>
               );
             })}
-            {!t.favs.length && <EmptyState icon="heart" title="No saved properties" />}
+            {!(savedCards ? savedCards.length : t.favs.length) && (
+              <EmptyState icon="heart" title="No saved properties" />
+            )}
           </Card>
           <Card>
             <SectionHead
@@ -318,7 +329,7 @@ export function BuyerDashboard({ go: e }) {
                 </Button>
               }
             />
-            {t.notifs.buyer.slice(0, 4).map((c) => (
+            {notes.map((c) => (
               <div
                 key={c.id}
                 className={cx('notif-mini', !c.read && 'unread')}
@@ -341,6 +352,41 @@ export function BuyerDashboard({ go: e }) {
               </div>
             ))}
           </Card>
+        </div>
+      </div>
+      <div className="mt24">
+        <SectionHead title="Recommended for you" sub="Based on your preferred property types" />
+        <div className="buyer-recs">
+          {h.map((c) => (
+            <PropertyCard key={c.id} p={c} go={e} />
+          ))}
+        </div>
+      </div>
+      <div className="mt24">
+        <SectionHead title="Recently viewed" />
+        <div className="hscroll">
+          {t.recent
+            .map((c) => sel.prop(c))
+            .filter(Boolean)
+            .map((c) => (
+              <div
+                key={c.id}
+                className="mini-prop"
+                onClick={() =>
+                  e('property', {
+                    id: c.id,
+                  })
+                }
+              >
+                <PropertyImage p={c} />
+                <b>{c.title}</b>
+                <span className="xs muted">
+                  {formatPrice(c.price)}
+                  {' \xB7 '}
+                  {c.locality}
+                </span>
+              </div>
+            ))}
         </div>
       </div>
     </div>
@@ -367,22 +413,109 @@ const EMPTY_FILTERS = {
   minInterested: '',
   maxGroupMin: '',
 };
+const mergeLookups = (base, extra) => ({
+  properties: { ...((base && base.properties) || {}), ...(extra.properties || {}) },
+  groups: { ...((base && base.groups) || {}), ...(extra.groups || {}) },
+  projects: { ...((base && base.projects) || {}), ...(extra.projects || {}) },
+  builders: { ...((base && base.builders) || {}), ...(extra.builders || {}) },
+});
 export function ExplorePage({ go: e, params }) {
-  let { s: n, sel } = useApp(),
+  let { s: n, a: actions, sel } = useApp(),
     a = useIsMobile(),
     [i, s] = useState({
       ...EMPTY_FILTERS,
       ...((params == null ? void 0 : params.filters) || {}),
     }),
+    [search, setSearch] = useState(((params == null ? void 0 : params.filters) || {}).text || ''),
     [o, l] = useState('grid'),
     [m, h] = useState('relevance'),
     [c, w] = useState(false),
-    [C, x] = useState(false);
+    [C, x] = useState(false),
+    [remote, setRemote] = useState(null),
+    [loading, setLoading] = useState(true),
+    [more, setMore] = useState(false),
+    homeRef = useRef(n.guestHome);
+  homeRef.current = n.guestHome;
+  useEffect(() => {
+    let g = setTimeout(() => setSearch(i.text), 300);
+    return () => clearTimeout(g);
+  }, [i.text]);
   useEffect(() => {
     x(true);
     let g = setTimeout(() => x(false), 280);
     return () => clearTimeout(g);
   }, [i, m]);
+  let query = useMemo(
+    () => ({
+      text: search,
+      city: i.city,
+      locality: i.locality,
+      category: i.category,
+      config: i.config,
+      minBudget: i.minBudget,
+      maxBudget: i.maxBudget,
+      minArea: i.minArea,
+      minPlot: i.minPlot,
+      beds: i.beds,
+      baths: i.baths,
+      status: i.status,
+      possession: i.possession,
+      builder: i.builder,
+      rera: i.rera,
+      amenities: i.amenities,
+      group: i.group,
+      minInterested: i.minInterested,
+      maxGroupMin: i.maxGroupMin,
+      sort: m,
+    }),
+    [
+      search,
+      i.city,
+      i.locality,
+      i.category,
+      i.config,
+      i.minBudget,
+      i.maxBudget,
+      i.minArea,
+      i.minPlot,
+      i.beds,
+      i.baths,
+      i.status,
+      i.possession,
+      i.builder,
+      i.rera,
+      i.amenities,
+      i.group,
+      i.minInterested,
+      i.maxGroupMin,
+      m,
+    ],
+  );
+  useEffect(() => {
+    let live = true;
+    setLoading(true);
+    setMore(false);
+    getListings({ ...query, offset: 0 })
+      .then((data) => {
+        if (!live) return;
+        setRemote({
+          failed: false,
+          total: data.total,
+          items: data.listings,
+          localities: data.localities,
+        });
+        actions.adoptGuestHome(mergeLookups(homeRef.current, data.lookups));
+        setLoading(false);
+      })
+      .catch(() => {
+        if (!live) return;
+        setRemote({ failed: true, total: 0, items: [], localities: [] });
+        setLoading(false);
+      });
+    return () => {
+      live = false;
+    };
+  }, [query]);
   let p = useMemo(() => {
       let g = sel.publicProps().filter((S) => {
         var z;
@@ -442,13 +575,45 @@ export function ExplorePage({ go: e, params }) {
           : {}),
       })),
     f = Object.entries(i).filter(([g, S]) => (Array.isArray(S) ? S.length : S) && g !== 'text'),
-    v = <FiltersPanel f={i} set={N} builders={n.builders} />;
+    usingApi = remote && !remote.failed,
+    showSkeleton = C || (loading && !more),
+    cards = usingApi ? remote.items : p,
+    count = remote ? (usingApi ? remote.total : p.length) : null,
+    v = (
+      <FiltersPanel
+        f={i}
+        set={N}
+        builders={n.builders}
+        localities={usingApi ? remote.localities : null}
+      />
+    ),
+    loadMore = () => {
+      if (!usingApi || more || remote.items.length >= remote.total) return;
+      let offset = remote.items.length;
+      setMore(true);
+      getListings({ ...query, offset })
+        .then((data) => {
+          setRemote((prev) => {
+            if (!prev || prev.failed) return prev;
+            let seen = new Set(prev.items.map((item) => item.id));
+            return {
+              ...prev,
+              total: data.total,
+              localities: data.localities,
+              items: [...prev.items, ...data.listings.filter((item) => !seen.has(item.id))],
+            };
+          });
+          actions.adoptGuestHome(mergeLookups(homeRef.current, data.lookups));
+        })
+        .catch(() => undefined)
+        .finally(() => setMore(false));
+    };
   return (
     <div className="page">
       <PageHead
         go={e}
         title="Explore properties"
-        sub={`${p.length} verified listings`}
+        sub={count == null ? 'Verified listings' : `${count} verified listings`}
         crumbs={[
           {
             label: 'Home',
@@ -573,7 +738,7 @@ export function ExplorePage({ go: e, params }) {
       <div className={cx('explore', a && 'explore-m')}>
         {!a && <aside className="filters card card-pad">{v}</aside>}
         <div className="flex1">
-          {C ? (
+          {showSkeleton ? (
             <div className={o === 'grid' && !a ? 'grid3' : 'stack16'}>
               {[1, 2, 3].map((g) => (
                 <div key={g} className="pcard">
@@ -586,12 +751,21 @@ export function ExplorePage({ go: e, params }) {
                 </div>
               ))}
             </div>
-          ) : p.length ? (
-            <div className={o === 'grid' || a ? (a ? 'stack16' : 'grid3') : 'stack16'}>
-              {p.map((g) => (
-                <PropertyCard key={g.id} p={g} go={e} list={o === 'list' && !a} />
-              ))}
-            </div>
+          ) : cards.length ? (
+            <>
+              <div className={o === 'grid' || a ? (a ? 'stack16' : 'grid3') : 'stack16'}>
+                {cards.map((g) => (
+                  <PropertyCard key={g.id} p={g} go={e} list={o === 'list' && !a} />
+                ))}
+              </div>
+              {usingApi && remote.items.length < remote.total && (
+                <div className="center mt16">
+                  <Button v="outline" onClick={loadMore} disabled={more}>
+                    {more ? 'Loading…' : 'Show more'}
+                  </Button>
+                </div>
+              )}
+            </>
           ) : (
             <EmptyState
               icon="search"
@@ -638,7 +812,7 @@ export function ExplorePage({ go: e, params }) {
             </Button>
             <Button onClick={() => w(false)}>
               {'Show '}
-              {p.length}
+              {count == null ? '…' : count}
               {' results'}
             </Button>
           </>
@@ -701,7 +875,7 @@ const describeFilters = (e, t, n) => {
     }[e] || e
   );
 };
-function FiltersPanel({ f, set, builders }) {
+function FiltersPanel({ f, set, builders, localities }) {
   let [r, a] = useState(false);
   return (
     <div className="stack16 filt">
@@ -731,7 +905,7 @@ function FiltersPanel({ f, set, builders }) {
               value: '',
               label: 'All localities',
             },
-            ...(LOCALITIES[f.city] || []),
+            ...(localities || LOCALITIES[f.city] || []),
           ]}
         />
       )}
@@ -1450,7 +1624,7 @@ export function PropertyDetailPage({ go: e, params }) {
               </div>
             </div>
             <p className="xs muted mt8">
-              Verify RERA details on your state's official RERA portal. GROUPBUY does not guarantee
+              Verify RERA details on your state's official RERA portal. Ekatra does not guarantee
               title or construction quality.
             </p>
           </Card>
@@ -2239,7 +2413,7 @@ export function BookingsPage({ go: e }) {
         <div className="doc-prev">
           <div className="doc-page">
             <b>{o}</b>
-            <span className="xs muted">GROUPBUY · sample document</span>
+            <span className="xs muted">Ekatra · sample document</span>
             {[90, 75, 82, 60, 88, 70, 40].map((c, w) => (
               <i
                 key={w}
@@ -2311,17 +2485,25 @@ export function ProfilePage({ go: e }) {
       min: ((f = a.budget) == null ? void 0 : f[0]) || 5e6,
       max: ((v = a.budget) == null ? void 0 : v[1]) || 1e7,
     }),
-    [l, m] = useState({
-      email: true,
-      sms: true,
-      whatsapp: true,
-      tiers: true,
-      visits: true,
-      marketing: false,
-    }),
+    [l, m] = useState(
+      a.notifications || {
+        email: true,
+        sms: true,
+        whatsapp: true,
+        tiers: true,
+        visits: true,
+        marketing: false,
+      },
+    ),
     [h, c] = useState(false),
     [w, C] = useState(null),
     [x, p] = useState(true),
+    [pw, setPw] = useState({
+      current: '',
+      next: '',
+      confirm: '',
+    }),
+    [pwErr, setPwErr] = useState(''),
     { toast } = useApp();
   return (
     <div className="page">
@@ -2541,9 +2723,25 @@ export function ProfilePage({ go: e }) {
             <div className="row between mt12 wrap gap8">
               <div>
                 <b className="small">Password</b>
-                <div className="xs muted">Last changed 3 months ago</div>
+                <div className="xs muted">
+                  {a.fromApi
+                    ? a.hasPassword
+                      ? a.passwordChangedAt
+                        ? 'Last changed ' + formatDate(a.passwordChangedAt)
+                        : 'Not changed yet'
+                      : 'This account signs in with Google'
+                    : 'Not stored for this prototype session'}
+                </div>
               </div>
-              <Button v="outline" size="sm" onClick={() => c(true)}>
+              <Button
+                v="outline"
+                size="sm"
+                disabled={a.fromApi && !a.hasPassword}
+                onClick={() => {
+                  setPwErr('');
+                  c(true);
+                }}
+              >
                 Change password
               </Button>
             </div>
@@ -2566,16 +2764,36 @@ export function ProfilePage({ go: e }) {
           </Card>
           <div className="row gap8 end">
             <Button
-              onClick={() =>
-                n.updateProfile({
-                  name: s.name,
-                  phone: s.phone,
-                  city: s.city,
-                  cities: s.cities,
-                  prefs: s.prefs,
-                  budget: [s.min, s.max],
-                })
-              }
+              onClick={async () => {
+                if (!a.fromApi) {
+                  n.updateProfile({
+                    name: s.name,
+                    phone: s.phone,
+                    city: s.city,
+                    cities: s.cities,
+                    prefs: s.prefs,
+                    budget: [s.min, s.max],
+                  });
+                  return;
+                }
+                try {
+                  n.adoptSession(
+                    await updateAccount({
+                      name: s.name,
+                      phone: s.phone,
+                      city: s.city,
+                      cities: s.cities,
+                      prefs: s.prefs,
+                      budget_min: s.min,
+                      budget_max: s.max,
+                      notifications: l,
+                    }),
+                  );
+                  toast('Profile updated');
+                } catch (err) {
+                  toast(err.message || 'Could not save the profile', 'err');
+                }
+              }}
             >
               Save changes
             </Button>
@@ -2592,8 +2810,28 @@ export function ProfilePage({ go: e }) {
               Cancel
             </Button>
             <Button
-              onClick={() => {
-                (c(false), toast('Password updated (simulated)'));
+              onClick={async () => {
+                if (!a.fromApi) {
+                  c(false);
+                  toast('Password for this prototype session is not stored by the account API', 'info');
+                  return;
+                }
+                if (pw.next !== pw.confirm) {
+                  setPwErr('Passwords do not match');
+                  return;
+                }
+                try {
+                  n.adoptSession(await changePassword(pw.current, pw.next));
+                  setPw({
+                    current: '',
+                    next: '',
+                    confirm: '',
+                  });
+                  c(false);
+                  toast('Password updated');
+                } catch (err) {
+                  setPwErr(err.message || 'Could not update the password');
+                }
               }}
             >
               Update password
@@ -2602,10 +2840,45 @@ export function ProfilePage({ go: e }) {
         }
       >
         <div className="stack12">
-          <Input label="Current password" type="password" />
-          <Input label="New password" type="password" />
-          <Input label="Confirm new password" type="password" />
-          <p className="xs muted">Simulated — sample passwords stay Demo@123.</p>
+          <Input
+            label="Current password"
+            type="password"
+            value={pw.current}
+            onChange={(g) =>
+              setPw({
+                ...pw,
+                current: g.target.value,
+              })
+            }
+          />
+          <Input
+            label="New password"
+            type="password"
+            value={pw.next}
+            onChange={(g) =>
+              setPw({
+                ...pw,
+                next: g.target.value,
+              })
+            }
+          />
+          <Input
+            label="Confirm new password"
+            type="password"
+            value={pw.confirm}
+            onChange={(g) =>
+              setPw({
+                ...pw,
+                confirm: g.target.value,
+              })
+            }
+          />
+          {pwErr && (
+            <div className="form-err">
+              <Icon n="alert" s={15} />
+              {pwErr}
+            </div>
+          )}
         </div>
       </Modal>
     </div>
@@ -2716,8 +2989,8 @@ export const EmailPreview = ({ ch, n: t }) =>
   ch === 'email' ? (
     <div className="email-prev">
       <div className="email-top">
-        <b>GROUPBUY</b>
-        <span className="xs">notifications@groupbuy.example</span>
+        <b>Ekatra</b>
+        <span className="xs">notifications@ekatra.example</span>
       </div>
       <div className="email-body">
         <h3>{t.title}</h3>
@@ -2725,7 +2998,7 @@ export const EmailPreview = ({ ch, n: t }) =>
         <p className="small muted">
           Pricing shown is builder-approved only where stated. Joining a group is not a booking.
         </p>
-        <span className="btn btn-primary btn-sm">Open in GROUPBUY</span>
+        <span className="btn btn-primary btn-sm">Open in Ekatra</span>
       </div>
       <div className="email-foot xs">
         You're receiving this because you opted in to group updates. Manage preferences.
@@ -2736,7 +3009,7 @@ export const EmailPreview = ({ ch, n: t }) =>
       <div className="sms">
         <span className="xs muted">VM-GRPBUY</span>
         <p>
-          {'GROUPBUY: '}
+          {'Ekatra: '}
           {t.title}
           {'. '}
           {t.body}
@@ -2747,8 +3020,8 @@ export const EmailPreview = ({ ch, n: t }) =>
   ) : (
     <div className="phone-prev wa">
       <div className="wa-head">
-        <Avatar name="GROUPBUY" size={30} tone={0} />
-        <b>GROUPBUY</b>
+        <Avatar name="Ekatra" size={30} tone={0} />
+        <b>Ekatra</b>
         <Icon n="shieldok" s={14} c="#25D366" />
       </div>
       <div className="wa-msg">

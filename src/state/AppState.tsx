@@ -1,5 +1,5 @@
 // App-wide state: seeded from src/data/seed.js, kept in memory only.
-import { createContext, useCallback, useContext, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import {
   AUDIT_LOG,
   BOOKINGS,
@@ -18,6 +18,8 @@ import {
   categoryGroup,
   categoryKind,
 } from '../data/seed';
+import { getAccount, logoutAccount, toSession } from '../api/identity';
+import { getCompare, getSaved, putCompare, putSaved } from '../api/listings';
 const AppContext = createContext(null);
 export const useApp = () => useContext(AppContext);
 const deepClone = (e) =>
@@ -124,8 +126,9 @@ export function AppStateProvider({ children }) {
         moderation: true,
       },
       session: null,
+      guestHome: null,
       favs: ['p3', 'p5', 'p8'],
-      compare: ['p1', 'p3'],
+      compare: [],
       recent: ['p1', 'p8', 'p6'],
       joinedBy: {
         b1: {
@@ -189,7 +192,7 @@ export function AppStateProvider({ children }) {
         let f = t.users.find((v) => v.email.toLowerCase() === p.trim().toLowerCase());
         return f
           ? f.password !== N
-            ? 'Incorrect password. Try Demo@123 for sample accounts.'
+            ? 'Email or password is incorrect.'
             : (i((v) => {
                 v.session = {
                   ...f,
@@ -204,13 +207,42 @@ export function AppStateProvider({ children }) {
           f.session = {
             ...N,
           };
+          f.recent = ['p1', 'p8', 'p6'];
+          f.compare = ['p1', 'p3'];
         });
       },
       logout() {
-        (i((p) => {
+        t.session && t.session.fromApi && void logoutAccount();
+        i((p) => {
           p.session = null;
-        }),
-          s('Signed out', 'info'));
+          p.compare = [];
+        });
+        s('Signed out', 'info');
+      },
+      adoptSession(p) {
+        let session = toSession(p);
+        i((N) => {
+          N.session = session;
+          if (session.role === 'buyer') N.recent = [];
+        });
+        if (session.role === 'buyer') {
+          getSaved()
+            .then((ids) => {
+              if (!ids) return;
+              i((N) => {
+                N.favs = ids;
+              });
+            })
+            .catch(() => undefined);
+          getCompare()
+            .then((ids) => {
+              if (!ids) return;
+              i((N) => {
+                N.compare = ids;
+              });
+            })
+            .catch(() => undefined);
+        }
       },
       emailExists: (p) => t.users.some((N) => N.email.toLowerCase() === p.toLowerCase()),
       register(p) {
@@ -284,6 +316,27 @@ export function AppStateProvider({ children }) {
       },
       toggleFav(p) {
         let N = t.favs.includes(p);
+        let signedIn = t.session && t.session.fromApi && t.session.role === 'buyer';
+        if (signedIn) {
+          i((f) => {
+            f.favs = N ? f.favs.filter((v) => v !== p) : f.favs.includes(p) ? f.favs : [...f.favs, p];
+          });
+          putSaved(p, !N)
+            .then((ids) => {
+              i((f) => {
+                f.favs = ids;
+              });
+              s(N ? 'Removed from saved' : 'Saved to your shortlist', N ? 'info' : 'ok');
+            })
+            .catch(() => {
+              i((f) => {
+                let has = f.favs.includes(p);
+                f.favs = N ? (has ? f.favs : [...f.favs, p]) : f.favs.filter((v) => v !== p);
+              });
+              s('Could not update your saved properties', 'err');
+            });
+          return;
+        }
         (i((f) => {
           f.favs = N ? f.favs.filter((v) => v !== p) : [...f.favs, p];
         }),
@@ -295,10 +348,32 @@ export function AppStateProvider({ children }) {
           s('You can compare up to 4 properties', 'err');
           return;
         }
-        (i((f) => {
-          f.compare = N ? f.compare.filter((v) => v !== p) : [...f.compare, p];
-        }),
-          s(N ? 'Removed from compare' : 'Added to compare', 'info'));
+        let signedIn = t.session && t.session.fromApi && t.session.role === 'buyer';
+        i((f) => {
+          f.compare = N
+            ? f.compare.filter((v) => v !== p)
+            : f.compare.includes(p)
+              ? f.compare
+              : [...f.compare, p];
+        });
+        if (!signedIn) {
+          s(N ? 'Removed from compare' : 'Added to compare', 'info');
+          return;
+        }
+        putCompare(p, !N)
+          .then((ids) => {
+            i((f) => {
+              f.compare = ids;
+            });
+            s(N ? 'Removed from compare' : 'Added to compare', 'info');
+          })
+          .catch((err) => {
+            i((f) => {
+              let has = f.compare.includes(p);
+              f.compare = N ? (has ? f.compare : [...f.compare, p]) : f.compare.filter((v) => v !== p);
+            });
+            s((err && err.message) || 'Could not update your comparison', 'err');
+          });
       },
       viewed(p) {
         t.recent[0] !== p &&
@@ -323,7 +398,7 @@ export function AppStateProvider({ children }) {
           (v.feed.unshift({
             id: nextId('f'),
             type: 'progress',
-            who: 'GROUPBUY',
+            who: 'Ekatra',
             text: `A new verified buyer joined. ${v.counts.verified} verified of ${maxTierTarget(v)} target.`,
             when: 'Just now',
           }),
@@ -331,7 +406,7 @@ export function AppStateProvider({ children }) {
               (v.feed.unshift({
                 id: nextId('f'),
                 type: 'offer',
-                who: 'GROUPBUY',
+                who: 'Ekatra',
                 text: `Tier ${S + 1} threshold reached (${v.tiers[S].n} verified buyers). ${v.tiers[S].approved ? 'Builder-approved price applies once buyers accept.' : 'Awaiting builder confirmation.'}`,
                 when: 'Just now',
               }),
@@ -380,7 +455,7 @@ export function AppStateProvider({ children }) {
             f.feed.unshift({
               id: nextId('f'),
               type: 'progress',
-              who: 'GROUPBUY',
+              who: 'Ekatra',
               text: `A member accepted the builder-approved offer (${f.counts.accepted} accepted).`,
               when: 'Just now',
             }));
@@ -394,7 +469,7 @@ export function AppStateProvider({ children }) {
             f.feed.unshift({
               id: nextId('f'),
               type: 'offer',
-              who: 'GROUPBUY',
+              who: 'Ekatra',
               text: 'Minimum target reached. Builder has been asked to confirm the offer conditions.',
               when: 'Just now',
             }),
@@ -512,7 +587,7 @@ export function AppStateProvider({ children }) {
                 {
                   id: nextId('f'),
                   type: 'progress',
-                  who: 'GROUPBUY',
+                  who: 'Ekatra',
                   text: `${f.session.name} created this ${p.type.toLowerCase()} group.${v ? ' Builder-approved tiers from the public offer apply.' : ' Tier pricing has been requested from the builder.'}`,
                   when: 'Just now',
                 },
@@ -889,22 +964,48 @@ export function AppStateProvider({ children }) {
           ((f.settings[p] = N), o(f, m(f), 'Updated platform setting', p + ' \u2192 ' + N));
         });
       },
+      adoptGuestHome(p) {
+        i((f) => {
+          f.guestHome = p;
+        });
+      },
+      adoptMemberships(ids) {
+        i((f) => {
+          if (!f.session || !f.session.fromApi || f.session.role !== 'buyer') return;
+          let next = {};
+          (ids || []).forEach((id) => {
+            next[id] = true;
+          });
+          f.joinedBy[f.session.refId] = next;
+        });
+      },
+    },
+    guestRow = (kind, id) => {
+      let bag = t.guestHome && t.guestHome[kind];
+      return bag ? bag[id] : undefined;
+    },
+    preferGuest = (kind, rows, id) => {
+      let row = guestRow(kind, id),
+        seed = rows.find((N) => N.id === id);
+      return row ? { ...seed, ...row } : seed;
     },
     c = {
-      prop: (p) => t.properties.find((N) => N.id === p),
-      proj: (p) => t.projects.find((N) => N.id === p),
-      builder: (p) => t.builders.find((N) => N.id === p),
-      group: (p) => t.groups.find((N) => N.id === p),
+      prop: (p) => preferGuest('properties', t.properties, p),
+      proj: (p) => preferGuest('projects', t.projects, p),
+      builder: (p) => preferGuest('builders', t.builders, p),
+      group: (p) => preferGuest('groups', t.groups, p),
       buyer: (p) => t.buyers.find((N) => N.id === p),
       me: () =>
         t.session &&
-        (t.session.role === 'buyer'
-          ? t.buyers.find((p) => p.id === t.session.refId)
-          : t.session.role === 'builder'
-            ? t.builders.find((p) => p.id === t.session.refId)
-            : {
-                name: t.session.name,
-              }),
+        (t.session.fromApi
+          ? t.session
+          : t.session.role === 'buyer'
+            ? t.buyers.find((p) => p.id === t.session.refId)
+            : t.session.role === 'builder'
+              ? t.builders.find((p) => p.id === t.session.refId)
+              : {
+                  name: t.session.name,
+                }),
       publicProps: () => t.properties.filter((p) => p.listingStatus === 'Published'),
     },
     w = ((x = t.session) == null ? void 0 : x.role) === 'buyer',
@@ -913,6 +1014,38 @@ export function AppStateProvider({ children }) {
       joined: w ? t.joinedBy[t.session.refId] || {} : {},
       accepted: w ? t.acceptedBy[t.session.refId] || {} : {},
     };
+  useEffect(() => {
+    let live = true;
+    getAccount()
+      .then((account) => {
+        if (!live || !account) return;
+        i((state) => {
+          state.session = toSession(account);
+          if (account.role === 'buyer') state.recent = [];
+        });
+        if (account.role !== 'buyer') return;
+        getSaved()
+          .then((ids) => {
+            if (!live || !ids) return;
+            i((state) => {
+              state.favs = ids;
+            });
+          })
+          .catch(() => undefined);
+        getCompare()
+          .then((ids) => {
+            if (!live || !ids) return;
+            i((state) => {
+              state.compare = ids;
+            });
+          })
+          .catch(() => undefined);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [i]);
   return (
     <AppContext.Provider
       value={{
