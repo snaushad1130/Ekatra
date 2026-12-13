@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { getGroups } from '../api/groups';
+import { getGroups, joinGroup as submitJoin } from '../api/groups';
 import { CITIES } from '../data/seed';
 import {
   approvedTierIndex,
@@ -1153,10 +1153,16 @@ export function JoinGroupModal({ open: e, onClose: t, g: n, go }) {
       a: false,
       b: false,
     }),
-    [M, U] = useState(null);
+    [M, U] = useState(null),
+    joinKey = useRef(''),
+    fromApi = !!(a.session && a.session.fromApi && a.session.role === 'buyer');
   useEffect(() => {
     e &&
-      (w(0),
+      (joinKey.current =
+        typeof crypto !== 'undefined' && crypto.randomUUID
+          ? crypto.randomUUID()
+          : 'join' + Date.now(),
+      w(0),
       v(''),
       N({}),
       R({
@@ -1201,10 +1207,48 @@ export function JoinGroupModal({ open: e, onClose: t, g: n, go }) {
           });
           return;
         }
-        (S(true),
-          setTimeout(() => {
-            (i.joinGroup(n.id, C), S(false), w(6));
-          }, 700));
+        S(true);
+        if (fromApi) {
+          submitJoin(n.id, joinKey.current)
+            .then((data) => {
+              let home = a.guestHome || {
+                properties: {},
+                groups: {},
+                projects: {},
+                builders: {},
+              };
+              let prev = (home.groups && home.groups[n.id]) || {};
+              i.adoptGuestHome({
+                ...home,
+                groups: {
+                  ...(home.groups || {}),
+                  [n.id]: {
+                    ...prev,
+                    status: data.status,
+                    counts: {
+                      interested: data.interestedCount,
+                      verified: data.verifiedCount,
+                    },
+                  },
+                },
+              });
+              i.adoptMemberships([...Object.keys(a.joined || {}), n.id]);
+              S(false);
+              w(6);
+            })
+            .catch((err) => {
+              S(false);
+              N({
+                code: (err && err.message) || 'Could not join this group.',
+              });
+            });
+          return;
+        }
+        setTimeout(() => {
+          i.joinGroup(n.id, C);
+          S(false);
+          w(6);
+        }, 700);
         return;
       }
       (N({}), w(c + 1));

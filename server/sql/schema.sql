@@ -1,5 +1,5 @@
 -- Current table shape for sign-in, sign-up, the buyer account, the guest home,
--- explore, group buying, and the contact form.
+-- explore, group buying, joining a group, and the contact form.
 -- InnoDB, utf8mb4. An existing database receives later changes through Alembic
 -- and this file is updated in the same change.
 
@@ -177,11 +177,23 @@ CREATE TABLE IF NOT EXISTS saved_properties (
 CREATE TABLE IF NOT EXISTS group_members (
   user_id BIGINT NOT NULL,
   group_id BIGINT NOT NULL,
+  idempotency_key VARCHAR(80) NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (user_id, group_id),
   CONSTRAINT fk_group_members_user_id FOREIGN KEY (user_id) REFERENCES users (id),
   CONSTRAINT fk_group_members_group_id FOREIGN KEY (group_id) REFERENCES groups (id),
+  CONSTRAINT uq_group_members_idempotency_key UNIQUE (idempotency_key),
   KEY ix_group_members_group_id (group_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS join_attempts (
+  id BIGINT NOT NULL AUTO_INCREMENT,
+  user_id BIGINT NOT NULL,
+  ip VARCHAR(64) NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  CONSTRAINT fk_join_attempts_user_id FOREIGN KEY (user_id) REFERENCES users (id),
+  KEY ix_join_attempts_user_id_created_at (user_id, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS contact_messages (

@@ -188,3 +188,44 @@ export const getGroups = async (query: GroupQuery): Promise<GroupsPayload> => {
   }
   return mapGroups(body);
 };
+
+export type JoinResult = {
+  joined: boolean;
+  already: boolean;
+  status: string;
+  interestedCount: number;
+  verifiedCount: number;
+};
+
+export const joinGroup = async (id: string, idempotencyKey: string): Promise<JoinResult> => {
+  if (!apiBaseUrl) {
+    throw new ApiError('not_configured', 'The API address is not configured.');
+  }
+  let response: Response;
+  try {
+    response = await fetch(`${apiBaseUrl}/groups/${encodeURIComponent(id)}/join`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idempotency_key: idempotencyKey }),
+    });
+  } catch {
+    throw new ApiError('unavailable', 'The groups service is not running.');
+  }
+  const body = await response.json().catch(() => null);
+  if (!response.ok || !body || !body.joined) {
+    const error = body && body.error;
+    throw new ApiError(
+      (error && error.code) || 'request_failed',
+      (error && error.message) || 'Could not join this group.',
+      body && body.request_id,
+    );
+  }
+  return {
+    joined: true,
+    already: !!body.already,
+    status: body.status || '',
+    interestedCount: body.interested_count || 0,
+    verifiedCount: body.verified_count || 0,
+  };
+};

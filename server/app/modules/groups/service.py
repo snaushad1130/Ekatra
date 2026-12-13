@@ -1,10 +1,12 @@
 import json
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.db import call_procedure
+from app.core.errors import AuthError
 
 GROUP_LIMIT = 3
 PAGE_SIZE = 12
@@ -20,6 +22,14 @@ TABS = {"live", "done", "mine"}
 SORTS = {"progress", "discount", "closing"}
 SIZES = {"", "small", "large"}
 DISCOUNTS = {3, 5, 7}
+CLOSED_STATUSES = {"Draft", "Completed", "Expired", "Cancelled"}
+MANUAL_STATUSES = CLOSED_STATUSES | {
+    "Offer pending builder confirmation",
+    "Offer confirmed",
+    "Booking in progress",
+}
+JOIN_WINDOW = timedelta(minutes=15)
+JOIN_LIMIT = 5
 
 
 def _int(value) -> int:
@@ -165,6 +175,141 @@ def load_member_dashboard(db: Session, user_id: int) -> dict:
         "active": active,
         "savings": savings,
         "groups": groups[:4],
+    }
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _status_after(current: str, interested: int, verified: int, tiers: list) -> str:
+    if current in MANUAL_STATUSES:
+        return current
+    threshold = _int(tiers[0].get("n")) if tiers else 1
+    if threshold <= 0:
+        threshold = 1
+    if verified >= threshold:
+        return "Minimum target reached"
+    if interested > 0:
+        return "Interest received"
+    return "Open"
+
+
+def _join_result(row: dict, already: bool) -> dict:
+    return {
+        "joined": True,
+        "already": already,
+        "status": _text(row["status"]),
+        "interested_count": _int(row["interested_count"]),
+        "verified_count": _int(row["verified_count"]),
+    }
+
+
+def join_group(db: Session, user_id: int, seed_key: str, idempotency_key: str, ip: str) -> dict:
+    since = _utcnow() - JOIN_WINDOW
+    attempts = db.execute(
+        text(
+            "SELECT COUNT(*) AS total FROM join_attempts "
+            "WHERE user_id = :user_id AND created_at >= :since"
+        ),
+        {"user_id": user_id, "since": since},
+    ).scalar()
+    if attempts is not None and int(attempts) >= JOIN_LIMIT:
+        raise AuthError(429, "rate_limited", "Too many join attempts. Try again later.")
+    db.execute(
+        text(
+            "INSERT INTO join_attempts (user_id, ip, created_at) "
+            "VALUES (:user_id, :ip, :created_at)"
+        ),
+        {"user_id": user_id, "ip": (ip or "unknown")[:64], "created_at": _utcnow()},
+    )
+    db.commit()
+    row = db.execute(
+        text(
+            "SELECT id, status, interested_count, verified_count, tiers "
+            "FROM groups WHERE seed_key = :seed_key FOR UPDATE"
+        ),
+        {"seed_key": seed_key},
+    ).mappings().first()
+    if row is None:
+        db.rollback()
+        raise AuthError(404, "unknown_group", "That group is not open.")
+    group_id = int(row["id"])
+    if _text(row["status"]) in CLOSED_STATUSES:
+        db.rollback()
+        raise AuthError(409, "group_closed", "This group is not open for new members.")
+    member = db.execute(
+        text(
+            "SELECT user_id FROM group_members "
+            "WHERE user_id = :user_id AND group_id = :group_id"
+        ),
+        {"user_id": user_id, "group_id": group_id},
+    ).first()
+    if member is not None:
+        db.commit()
+        return _join_result(row, True)
+    used = db.execute(
+        text(
+            "SELECT group_id FROM group_members WHERE idempotency_key = :idempotency_key"
+        ),
+        {"idempotency_key": idempotency_key},
+    ).first()
+    if used is not None:
+        db.rollback()
+        raise AuthError(409, "idempotency_conflict", "That submit was already used.")
+    try:
+        db.execute(
+            text(
+                "INSERT INTO group_members (user_id, group_id, idempotency_key) "
+                "VALUES (:user_id, :group_id, :idempotency_key)"
+            ),
+            {
+                "user_id": user_id,
+                "group_id": group_id,
+                "idempotency_key": idempotency_key,
+            },
+        )
+    except IntegrityError:
+        db.rollback()
+        held = db.execute(
+            text(
+                "SELECT user_id FROM group_members "
+                "WHERE user_id = :user_id AND group_id = :group_id"
+            ),
+            {"user_id": user_id, "group_id": group_id},
+        ).first()
+        current = db.execute(
+            text(
+                "SELECT status, interested_count, verified_count "
+                "FROM groups WHERE id = :group_id"
+            ),
+            {"group_id": group_id},
+        ).mappings().first()
+        if held is not None:
+            return _join_result(current or row, True)
+        raise AuthError(409, "idempotency_conflict", "That submit was already used.")
+    interested = _int(row["interested_count"]) + 1
+    verified = _int(row["verified_count"]) + 1
+    status = _status_after(_text(row["status"]), interested, verified, _tiers(row["tiers"]))
+    db.execute(
+        text(
+            "UPDATE groups SET interested_count = :interested, "
+            "verified_count = :verified, status = :status WHERE id = :group_id"
+        ),
+        {
+            "interested": interested,
+            "verified": verified,
+            "status": status,
+            "group_id": group_id,
+        },
+    )
+    db.commit()
+    return {
+        "joined": True,
+        "already": False,
+        "status": status,
+        "interested_count": interested,
+        "verified_count": verified,
     }
 
 
