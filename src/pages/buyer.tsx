@@ -1,6 +1,7 @@
 // @ts-nocheck
 // Buyer-facing pages: explore, property detail, dashboard and account.
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { getListings } from '../api/listings';
 import { AMENITIES, CATEGORIES, CITIES, LOCALITIES } from '../data/seed';
 import {
   approvedTierIndex,
@@ -369,22 +370,109 @@ const EMPTY_FILTERS = {
   minInterested: '',
   maxGroupMin: '',
 };
+const mergeLookups = (base, extra) => ({
+  properties: { ...((base && base.properties) || {}), ...(extra.properties || {}) },
+  groups: { ...((base && base.groups) || {}), ...(extra.groups || {}) },
+  projects: { ...((base && base.projects) || {}), ...(extra.projects || {}) },
+  builders: { ...((base && base.builders) || {}), ...(extra.builders || {}) },
+});
 export function ExplorePage({ go: e, params }) {
-  let { s: n, sel } = useApp(),
+  let { s: n, a: actions, sel } = useApp(),
     a = useIsMobile(),
     [i, s] = useState({
       ...EMPTY_FILTERS,
       ...((params == null ? void 0 : params.filters) || {}),
     }),
+    [search, setSearch] = useState(((params == null ? void 0 : params.filters) || {}).text || ''),
     [o, l] = useState('grid'),
     [m, h] = useState('relevance'),
     [c, w] = useState(false),
-    [C, x] = useState(false);
+    [C, x] = useState(false),
+    [remote, setRemote] = useState(null),
+    [loading, setLoading] = useState(true),
+    [more, setMore] = useState(false),
+    homeRef = useRef(n.guestHome);
+  homeRef.current = n.guestHome;
+  useEffect(() => {
+    let g = setTimeout(() => setSearch(i.text), 300);
+    return () => clearTimeout(g);
+  }, [i.text]);
   useEffect(() => {
     x(true);
     let g = setTimeout(() => x(false), 280);
     return () => clearTimeout(g);
   }, [i, m]);
+  let query = useMemo(
+    () => ({
+      text: search,
+      city: i.city,
+      locality: i.locality,
+      category: i.category,
+      config: i.config,
+      minBudget: i.minBudget,
+      maxBudget: i.maxBudget,
+      minArea: i.minArea,
+      minPlot: i.minPlot,
+      beds: i.beds,
+      baths: i.baths,
+      status: i.status,
+      possession: i.possession,
+      builder: i.builder,
+      rera: i.rera,
+      amenities: i.amenities,
+      group: i.group,
+      minInterested: i.minInterested,
+      maxGroupMin: i.maxGroupMin,
+      sort: m,
+    }),
+    [
+      search,
+      i.city,
+      i.locality,
+      i.category,
+      i.config,
+      i.minBudget,
+      i.maxBudget,
+      i.minArea,
+      i.minPlot,
+      i.beds,
+      i.baths,
+      i.status,
+      i.possession,
+      i.builder,
+      i.rera,
+      i.amenities,
+      i.group,
+      i.minInterested,
+      i.maxGroupMin,
+      m,
+    ],
+  );
+  useEffect(() => {
+    let live = true;
+    setLoading(true);
+    setMore(false);
+    getListings({ ...query, offset: 0 })
+      .then((data) => {
+        if (!live) return;
+        setRemote({
+          failed: false,
+          total: data.total,
+          items: data.listings,
+          localities: data.localities,
+        });
+        actions.adoptGuestHome(mergeLookups(homeRef.current, data.lookups));
+        setLoading(false);
+      })
+      .catch(() => {
+        if (!live) return;
+        setRemote({ failed: true, total: 0, items: [], localities: [] });
+        setLoading(false);
+      });
+    return () => {
+      live = false;
+    };
+  }, [query]);
   let p = useMemo(() => {
       let g = sel.publicProps().filter((S) => {
         var z;
@@ -444,13 +532,45 @@ export function ExplorePage({ go: e, params }) {
           : {}),
       })),
     f = Object.entries(i).filter(([g, S]) => (Array.isArray(S) ? S.length : S) && g !== 'text'),
-    v = <FiltersPanel f={i} set={N} builders={n.builders} />;
+    usingApi = remote && !remote.failed,
+    showSkeleton = C || (loading && !more),
+    cards = usingApi ? remote.items : p,
+    count = remote ? (usingApi ? remote.total : p.length) : null,
+    v = (
+      <FiltersPanel
+        f={i}
+        set={N}
+        builders={n.builders}
+        localities={usingApi ? remote.localities : null}
+      />
+    ),
+    loadMore = () => {
+      if (!usingApi || more || remote.items.length >= remote.total) return;
+      let offset = remote.items.length;
+      setMore(true);
+      getListings({ ...query, offset })
+        .then((data) => {
+          setRemote((prev) => {
+            if (!prev || prev.failed) return prev;
+            let seen = new Set(prev.items.map((item) => item.id));
+            return {
+              ...prev,
+              total: data.total,
+              localities: data.localities,
+              items: [...prev.items, ...data.listings.filter((item) => !seen.has(item.id))],
+            };
+          });
+          actions.adoptGuestHome(mergeLookups(homeRef.current, data.lookups));
+        })
+        .catch(() => undefined)
+        .finally(() => setMore(false));
+    };
   return (
     <div className="page">
       <PageHead
         go={e}
         title="Explore properties"
-        sub={`${p.length} verified listings`}
+        sub={count == null ? 'Verified listings' : `${count} verified listings`}
         crumbs={[
           {
             label: 'Home',
@@ -575,7 +695,7 @@ export function ExplorePage({ go: e, params }) {
       <div className={cx('explore', a && 'explore-m')}>
         {!a && <aside className="filters card card-pad">{v}</aside>}
         <div className="flex1">
-          {C ? (
+          {showSkeleton ? (
             <div className={o === 'grid' && !a ? 'grid3' : 'stack16'}>
               {[1, 2, 3].map((g) => (
                 <div key={g} className="pcard">
@@ -588,12 +708,21 @@ export function ExplorePage({ go: e, params }) {
                 </div>
               ))}
             </div>
-          ) : p.length ? (
-            <div className={o === 'grid' || a ? (a ? 'stack16' : 'grid3') : 'stack16'}>
-              {p.map((g) => (
-                <PropertyCard key={g.id} p={g} go={e} list={o === 'list' && !a} />
-              ))}
-            </div>
+          ) : cards.length ? (
+            <>
+              <div className={o === 'grid' || a ? (a ? 'stack16' : 'grid3') : 'stack16'}>
+                {cards.map((g) => (
+                  <PropertyCard key={g.id} p={g} go={e} list={o === 'list' && !a} />
+                ))}
+              </div>
+              {usingApi && remote.items.length < remote.total && (
+                <div className="center mt16">
+                  <Button v="outline" onClick={loadMore} disabled={more}>
+                    {more ? 'Loading…' : 'Show more'}
+                  </Button>
+                </div>
+              )}
+            </>
           ) : (
             <EmptyState
               icon="search"
@@ -640,7 +769,7 @@ export function ExplorePage({ go: e, params }) {
             </Button>
             <Button onClick={() => w(false)}>
               {'Show '}
-              {p.length}
+              {count == null ? '…' : count}
               {' results'}
             </Button>
           </>
@@ -703,7 +832,7 @@ const describeFilters = (e, t, n) => {
     }[e] || e
   );
 };
-function FiltersPanel({ f, set, builders }) {
+function FiltersPanel({ f, set, builders, localities }) {
   let [r, a] = useState(false);
   return (
     <div className="stack16 filt">
@@ -733,7 +862,7 @@ function FiltersPanel({ f, set, builders }) {
               value: '',
               label: 'All localities',
             },
-            ...(LOCALITIES[f.city] || []),
+            ...(localities || LOCALITIES[f.city] || []),
           ]}
         />
       )}

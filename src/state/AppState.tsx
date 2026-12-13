@@ -19,6 +19,7 @@ import {
   categoryKind,
 } from '../data/seed';
 import { getAccount, logoutAccount, toSession } from '../api/identity';
+import { getSaved, putSaved } from '../api/listings';
 const AppContext = createContext(null);
 export const useApp = () => useContext(AppContext);
 const deepClone = (e) =>
@@ -216,9 +217,20 @@ export function AppStateProvider({ children }) {
         s('Signed out', 'info');
       },
       adoptSession(p) {
+        let session = toSession(p);
         i((N) => {
-          N.session = toSession(p);
+          N.session = session;
         });
+        if (session.role === 'buyer') {
+          getSaved()
+            .then((ids) => {
+              if (!ids) return;
+              i((N) => {
+                N.favs = ids;
+              });
+            })
+            .catch(() => undefined);
+        }
       },
       emailExists: (p) => t.users.some((N) => N.email.toLowerCase() === p.toLowerCase()),
       register(p) {
@@ -292,6 +304,18 @@ export function AppStateProvider({ children }) {
       },
       toggleFav(p) {
         let N = t.favs.includes(p);
+        let signedIn = t.session && t.session.fromApi && t.session.role === 'buyer';
+        if (signedIn) {
+          putSaved(p, !N)
+            .then((ids) => {
+              i((f) => {
+                f.favs = ids;
+              });
+              s(N ? 'Removed from saved' : 'Saved to your shortlist', N ? 'info' : 'ok');
+            })
+            .catch(() => s('Could not update your saved properties', 'err'));
+          return;
+        }
         (i((f) => {
           f.favs = N ? f.favs.filter((v) => v !== p) : [...f.favs, p];
         }),
@@ -944,6 +968,14 @@ export function AppStateProvider({ children }) {
         if (!live || !account) return;
         i((state) => {
           state.session = toSession(account);
+        });
+        if (account.role !== 'buyer') return null;
+        return getSaved();
+      })
+      .then((ids) => {
+        if (!live || !ids) return;
+        i((state) => {
+          state.favs = ids;
         });
       })
       .catch(() => undefined);

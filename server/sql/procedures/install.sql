@@ -7,3 +7,6 @@ SOURCE list_home_builders.sql
 SOURCE list_recent_projects.sql
 SOURCE list_testimonials.sql
 SOURCE get_home_kpis.sql
+SOURCE list_explore_listings.sql
+SOURCE count_explore_listings.sql
+SOURCE list_explore_localities.sql

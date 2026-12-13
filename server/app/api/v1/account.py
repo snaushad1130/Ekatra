@@ -5,8 +5,14 @@ from app.api.deps import fail, require_buyer
 from app.core.db import get_db
 from app.core.errors import AuthError
 from app.modules.identity.models import User
-from app.modules.identity.schemas import AccountPatch, PasswordIn
-from app.modules.identity.service import account_payload, change_password, update_account
+from app.modules.identity.schemas import AccountPatch, PasswordIn, SavedIn
+from app.modules.identity.service import (
+    account_payload,
+    change_password,
+    list_saved_ids,
+    set_saved,
+    update_account,
+)
 
 router = APIRouter(prefix="/account", tags=["account"])
 
@@ -40,3 +46,21 @@ def password(
     except AuthError as error:
         fail(error)
     return account_payload(saved)
+
+
+@router.get("/saved")
+def read_saved(user: User = Depends(require_buyer), db: Session = Depends(get_db)) -> dict:
+    return {"ids": list_saved_ids(db, user.id)}
+
+
+@router.put("/saved")
+def write_saved(
+    data: SavedIn,
+    user: User = Depends(require_buyer),
+    db: Session = Depends(get_db),
+) -> dict:
+    try:
+        ids = set_saved(db, user.id, data.id, data.saved)
+    except AuthError as error:
+        fail(error)
+    return {"ids": ids}

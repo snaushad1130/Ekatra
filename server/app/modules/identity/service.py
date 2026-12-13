@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 from google.auth.transport import requests as google_requests
 from google.oauth2 import id_token
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -271,3 +271,47 @@ def change_password(db: Session, user: User, data: PasswordIn) -> User:
     db.commit()
     db.refresh(user)
     return user
+
+
+def list_saved_ids(db: Session, user_id: int) -> list[str]:
+    rows = db.execute(
+        text(
+            "SELECT p.seed_key "
+            "FROM saved_properties AS s "
+            "INNER JOIN properties AS p ON p.id = s.property_id "
+            "WHERE s.user_id = :user_id "
+            "ORDER BY s.created_at, p.seed_key"
+        ),
+        {"user_id": user_id},
+    ).scalars()
+    return [str(row) for row in rows]
+
+
+def set_saved(db: Session, user_id: int, seed_key: str, saved: bool) -> list[str]:
+    property_id = db.execute(
+        text(
+            "SELECT id FROM properties "
+            "WHERE seed_key = :seed_key AND listing_status = 'Published'"
+        ),
+        {"seed_key": seed_key},
+    ).scalar()
+    if property_id is None:
+        raise AuthError(404, "unknown_property", "That property is not listed.")
+    if saved:
+        db.execute(
+            text(
+                "INSERT IGNORE INTO saved_properties (user_id, property_id) "
+                "VALUES (:user_id, :property_id)"
+            ),
+            {"user_id": user_id, "property_id": property_id},
+        )
+    else:
+        db.execute(
+            text(
+                "DELETE FROM saved_properties "
+                "WHERE user_id = :user_id AND property_id = :property_id"
+            ),
+            {"user_id": user_id, "property_id": property_id},
+        )
+    db.commit()
+    return list_saved_ids(db, user_id)

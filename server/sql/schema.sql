@@ -1,4 +1,4 @@
--- Current table shape for sign-in, sign-up, the buyer account, and the guest home.
+-- Current table shape for sign-in, sign-up, the buyer account, the guest home, and explore.
 -- InnoDB, utf8mb4. An existing database receives later changes through Alembic
 -- and this file is updated in the same change.
 
@@ -93,6 +93,7 @@ CREATE TABLE IF NOT EXISTS projects (
   possession CHAR(7) NOT NULL,
   status VARCHAR(40) NOT NULL,
   rera VARCHAR(80) NOT NULL,
+  amenities JSON NOT NULL,
   sort_order INT NOT NULL,
   PRIMARY KEY (id),
   CONSTRAINT uq_projects_seed_key UNIQUE (seed_key),
@@ -115,9 +116,11 @@ CREATE TABLE IF NOT EXISTS properties (
   locality VARCHAR(80) NOT NULL,
   price BIGINT NOT NULL,
   area INT NOT NULL,
+  plot_area INT NOT NULL,
   beds INT NOT NULL,
   baths INT NOT NULL,
   status VARCHAR(40) NOT NULL,
+  possession CHAR(7) NOT NULL,
   listing_status VARCHAR(40) NOT NULL,
   art_seed INT NOT NULL,
   sort_order INT NOT NULL,
@@ -160,6 +163,15 @@ CREATE TABLE IF NOT EXISTS groups (
 
 ALTER TABLE properties
   ADD CONSTRAINT fk_properties_group_id FOREIGN KEY (group_id) REFERENCES groups (id);
+
+CREATE TABLE IF NOT EXISTS saved_properties (
+  user_id BIGINT NOT NULL,
+  property_id BIGINT NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (user_id, property_id),
+  CONSTRAINT fk_saved_properties_user_id FOREIGN KEY (user_id) REFERENCES users (id),
+  CONSTRAINT fk_saved_properties_property_id FOREIGN KEY (property_id) REFERENCES properties (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS testimonials (
   id BIGINT NOT NULL AUTO_INCREMENT,
