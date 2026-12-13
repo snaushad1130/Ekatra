@@ -17,6 +17,17 @@ class Settings(BaseSettings):
     session_max_age_seconds: int = Field(gt=0)
     log_path: str = Field(min_length=1)
     log_level: str = Field(min_length=1)
+    contact_to_email: str = ""
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_from: str = ""
+
+    @field_validator("contact_to_email", "smtp_host", "smtp_username", "smtp_password", "smtp_from")
+    @classmethod
+    def strip_mail(cls, value: str) -> str:
+        return value.strip()
 
     @field_validator("log_level")
     @classmethod

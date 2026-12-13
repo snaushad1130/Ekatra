@@ -11,6 +11,8 @@ from app.core.config import get_settings
 from app.core.errors import AuthError
 from app.core.logging import get_logger
 from app.core.security import hash_password, verify_password
+from app.modules.catalog.service import load_dashboard_recommendations, load_saved_cards
+from app.modules.groups.service import load_member_dashboard
 from app.modules.identity.models import BuyerProfile, LoginAttempt, User
 from app.modules.identity.schemas import AccountPatch, GoogleIn, LoginIn, OtpIn, PasswordIn, RegisterIn
 
@@ -315,3 +317,14 @@ def set_saved(db: Session, user_id: int, seed_key: str, saved: bool) -> list[str
         )
     db.commit()
     return list_saved_ids(db, user_id)
+
+
+def load_buyer_dashboard(db: Session, user_id: int) -> dict:
+    groups = load_member_dashboard(db, user_id)
+    saved = load_saved_cards(db, user_id)
+    return {
+        **groups,
+        "saved_count": saved["count"],
+        "saved": saved["properties"],
+        "recommendations": load_dashboard_recommendations(db, user_id),
+    }

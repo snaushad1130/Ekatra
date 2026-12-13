@@ -5,6 +5,7 @@ import ekatraLogo from '../assets/ekatra-logo.png';
 import { heroSlides } from '../data/photos';
 import { CATEGORIES, CITIES, TESTIMONIALS } from '../data/seed';
 import { isGroupLive, maxSaving, useApp } from '../state/AppState';
+import { sendContact } from '../api/contact';
 import { getHome } from '../api/home';
 import { googleClientId } from '../config';
 import {
@@ -708,15 +709,21 @@ export function ContactPage({ go: e }) {
     h = (c) => {
       c.preventDefault();
       let w = {};
-      (n.name.trim() || (w.name = 'Please enter your name'),
-        /^\S+@\S+\.\S+$/.test(n.email) || (w.email = 'Enter a valid email address'),
-        n.msg.trim().length < 10 && (w.msg = 'Please add a few more details (10+ characters)'),
-        i(w),
-        !Object.keys(w).length &&
-          (m(true),
-          setTimeout(() => {
-            (m(false), o(true), toast('Message received (simulated)'));
-          }, 700)));
+      if (!n.name.trim()) w.name = 'Please enter your name';
+      if (!/^\S+@\S+\.\S+$/.test(n.email)) w.email = 'Enter a valid email address';
+      if (n.msg.trim().length < 10) w.msg = 'Please add a few more details (10+ characters)';
+      i(w);
+      if (Object.keys(w).length) return;
+      m(true);
+      sendContact(n)
+        .then(() => {
+          o(true);
+          toast('Message sent');
+        })
+        .catch((err) => {
+          toast((err && err.message) || 'Could not send your message', 'error');
+        })
+        .finally(() => m(false));
     };
   return (
     <div className="page-public">
@@ -755,7 +762,7 @@ export function ContactPage({ go: e }) {
                   {n.name.split(' ')[0]}
                 </h3>
                 <p className="muted">
-                  Your message was recorded in this prototype. No email was actually sent.
+                  We received your message and will reply by email.
                 </p>
                 <Button
                   v="outline"
@@ -1521,6 +1528,11 @@ export function VerifyPage({ go, params }) {
         {"Didn't get it? "}
         <a className="link" onClick={() => toast('Code re-sent (simulated)', 'info')}>
           Resend code
+        </a>
+      </p>
+      <p className="center small">
+        <a className="link" onClick={() => go('login')}>
+          Back to sign in
         </a>
       </p>
     </AuthLayout>

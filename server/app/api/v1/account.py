@@ -10,6 +10,7 @@ from app.modules.identity.service import (
     account_payload,
     change_password,
     list_saved_ids,
+    load_buyer_dashboard,
     set_saved,
     update_account,
 )
@@ -46,6 +47,11 @@ def password(
     except AuthError as error:
         fail(error)
     return account_payload(saved)
+
+
+@router.get("/dashboard")
+def read_dashboard(user: User = Depends(require_buyer), db: Session = Depends(get_db)) -> dict:
+    return load_buyer_dashboard(db, user.id)
 
 
 @router.get("/saved")

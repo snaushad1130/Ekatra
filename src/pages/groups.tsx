@@ -1,5 +1,6 @@
 // @ts-nocheck
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { getGroups } from '../api/groups';
 import { CITIES } from '../data/seed';
 import {
   approvedTierIndex,
@@ -43,8 +44,14 @@ import {
   useIsMobile,
 } from '../components/ui';
 import { GroupCard, GroupCounts, PropertyImage, TierLadder } from '../components/cards';
+const mergeLookups = (base, extra) => ({
+  properties: { ...((base && base.properties) || {}), ...(extra.properties || {}) },
+  groups: { ...((base && base.groups) || {}), ...(extra.groups || {}) },
+  projects: { ...((base && base.projects) || {}), ...(extra.projects || {}) },
+  builders: { ...((base && base.builders) || {}), ...(extra.builders || {}) },
+});
 export function GroupsPage({ go: e, params }) {
-  let { s: n, sel } = useApp(),
+  let { s: n, a: actions, sel } = useApp(),
     a = useIsMobile(),
     [i, s] = useState((params == null ? void 0 : params.tab) || 'live'),
     [o, l] = useState({
@@ -56,7 +63,52 @@ export function GroupsPage({ go: e, params }) {
       sort: 'progress',
     }),
     [m, h] = useState(false),
-    c = useMemo(() => {
+    [remote, setRemote] = useState(null),
+    [more, setMore] = useState(false),
+    homeRef = useRef(n.guestHome),
+    fromApiBuyer = !!(n.session && n.session.fromApi && n.session.role === 'buyer'),
+    query = useMemo(
+      () => ({
+        tab: i,
+        city: o.city,
+        builder: o.builder,
+        type: o.type,
+        size: o.size,
+        discount: o.discount,
+        sort: o.sort,
+      }),
+      [i, o],
+    );
+  homeRef.current = n.guestHome;
+  useEffect(() => {
+    let live = true;
+    setMore(false);
+    getGroups({ ...query, offset: 0 })
+      .then((data) => {
+        if (!live) return;
+        setRemote({
+          failed: false,
+          total: data.total,
+          items: data.groups,
+          liveCount: data.counts.live,
+          mineCount: data.counts.mine,
+          joined: data.joined,
+        });
+        actions.adoptGuestHome(mergeLookups(homeRef.current, data.lookups));
+      })
+      .catch(() => {
+        if (!live) return;
+        setRemote({ failed: true, total: 0, items: [], liveCount: 0, mineCount: 0, joined: [] });
+      });
+    return () => {
+      live = false;
+    };
+  }, [query]);
+  useEffect(() => {
+    if (!fromApiBuyer || !remote || remote.failed) return;
+    actions.adoptMemberships(remote.joined);
+  }, [fromApiBuyer, remote]);
+  let c = useMemo(() => {
       let C = n.groups.filter((x) => {
         if (
           (i === 'live' && !(isGroupLive(x) && x.type === 'Public')) ||
@@ -86,6 +138,33 @@ export function GroupsPage({ go: e, params }) {
         C
       );
     }, [i, o, n.groups, n.joined]),
+    usingApi = remote && !remote.failed,
+    useRemoteList = usingApi && (i !== 'mine' || fromApiBuyer),
+    cards = useRemoteList ? remote.items : c,
+    shown = useRemoteList ? remote.total : c.length,
+    loadMore = () => {
+      if (!useRemoteList || more || remote.items.length >= remote.total) return;
+      let offset = remote.items.length;
+      setMore(true);
+      getGroups({ ...query, offset })
+        .then((data) => {
+          setRemote((prev) => {
+            if (!prev || prev.failed) return prev;
+            let seen = new Set(prev.items.map((item) => item.id));
+            return {
+              ...prev,
+              total: data.total,
+              liveCount: data.counts.live,
+              mineCount: data.counts.mine,
+              joined: data.joined,
+              items: [...prev.items, ...data.groups.filter((item) => !seen.has(item.id))],
+            };
+          });
+          actions.adoptGuestHome(mergeLookups(homeRef.current, data.lookups));
+        })
+        .catch(() => undefined)
+        .finally(() => setMore(false));
+    },
     w = (
       <div className={a ? 'stack16' : 'filter-row'}>
         <Select
@@ -267,12 +346,12 @@ export function GroupsPage({ go: e, params }) {
             {
               value: 'live',
               label: 'Live campaigns',
-              count: n.groups.filter((C) => isGroupLive(C) && C.type === 'Public').length,
+              count: usingApi ? remote.liveCount : n.groups.filter((C) => isGroupLive(C) && C.type === 'Public').length,
             },
             {
               value: 'mine',
               label: 'My groups',
-              count: Object.keys(n.joined).length || void 0,
+              count: (fromApiBuyer && usingApi ? remote.mineCount : Object.keys(n.joined).length) || void 0,
             },
             {
               value: 'done',
@@ -290,11 +369,18 @@ export function GroupsPage({ go: e, params }) {
       </div>
       {!a && w}
       <div className={a ? 'stack16 mt16' : 'grid3 mt16'}>
-        {c.map((C) => (
+        {cards.map((C) => (
           <GroupCard key={C.id} g={C} go={e} />
         ))}
       </div>
-      {!c.length && (
+      {useRemoteList && remote.items.length < remote.total && (
+        <div className="center mt16">
+          <Button v="outline" onClick={loadMore} disabled={more}>
+            {more ? 'Loading…' : 'Show more'}
+          </Button>
+        </div>
+      )}
+      {!cards.length && (
         <EmptyState
           icon="users"
           title={i === 'mine' ? "You haven't joined any groups" : 'No groups match'}
@@ -330,7 +416,7 @@ export function GroupsPage({ go: e, params }) {
         footer={
           <Button block={true} onClick={() => h(false)}>
             {'Show '}
-            {c.length}
+            {shown}
             {' groups'}
           </Button>
         }

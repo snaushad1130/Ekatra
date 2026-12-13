@@ -1,6 +1,7 @@
 import json
 from datetime import date
 
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.db import call_procedure
@@ -31,6 +32,26 @@ def _tiers(value):
     if isinstance(value, str):
         value = json.loads(value)
     return value or []
+
+
+def load_saved_cards(db: Session, user_id: int) -> dict:
+    rows = call_procedure(db, "list_saved_cards", {"user_id": user_id, "row_limit": 3})
+    count = db.execute(
+        text(
+            "SELECT COUNT(*) FROM saved_properties AS s "
+            "INNER JOIN properties AS p ON p.id = s.property_id "
+            "WHERE s.user_id = :user_id AND p.listing_status = 'Published'"
+        ),
+        {"user_id": user_id},
+    ).scalar()
+    return {"count": _int(count), "properties": [_property_row(row) for row in rows]}
+
+
+def load_dashboard_recommendations(db: Session, user_id: int) -> list:
+    rows = call_procedure(
+        db, "list_dashboard_recommendations", {"user_id": user_id, "row_limit": 3}
+    )
+    return [_property_row(row) for row in rows]
 
 
 def load_catalog_home(db: Session) -> dict:

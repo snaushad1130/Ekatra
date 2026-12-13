@@ -17,6 +17,10 @@ export default defineConfig(({ command, mode }) => {
   return {
     plugins: [react()],
     base: './',
-    server: { proxy },
+    server: {
+      proxy,
+      // Quick tunnels send a *.trycloudflare.com Host header.
+      allowedHosts: ['.trycloudflare.com'],
+    },
   };
 });

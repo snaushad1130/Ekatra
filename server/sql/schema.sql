@@ -1,4 +1,5 @@
--- Current table shape for sign-in, sign-up, the buyer account, the guest home, and explore.
+-- Current table shape for sign-in, sign-up, the buyer account, the guest home,
+-- explore, group buying, and the contact form.
 -- InnoDB, utf8mb4. An existing database receives later changes through Alembic
 -- and this file is updated in the same change.
 
@@ -171,6 +172,49 @@ CREATE TABLE IF NOT EXISTS saved_properties (
   PRIMARY KEY (user_id, property_id),
   CONSTRAINT fk_saved_properties_user_id FOREIGN KEY (user_id) REFERENCES users (id),
   CONSTRAINT fk_saved_properties_property_id FOREIGN KEY (property_id) REFERENCES properties (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS group_members (
+  user_id BIGINT NOT NULL,
+  group_id BIGINT NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (user_id, group_id),
+  CONSTRAINT fk_group_members_user_id FOREIGN KEY (user_id) REFERENCES users (id),
+  CONSTRAINT fk_group_members_group_id FOREIGN KEY (group_id) REFERENCES groups (id),
+  KEY ix_group_members_group_id (group_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS contact_messages (
+  id BIGINT NOT NULL AUTO_INCREMENT,
+  sender_name VARCHAR(120) NOT NULL,
+  sender_email VARCHAR(255) NOT NULL,
+  topic VARCHAR(80) NOT NULL,
+  body VARCHAR(2000) NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS notification_outbox (
+  id BIGINT NOT NULL AUTO_INCREMENT,
+  kind VARCHAR(40) NOT NULL,
+  contact_message_id BIGINT NOT NULL,
+  status VARCHAR(20) NOT NULL,
+  attempts INT NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  sent_at DATETIME NULL,
+  PRIMARY KEY (id),
+  CONSTRAINT fk_notification_outbox_contact_message_id
+    FOREIGN KEY (contact_message_id) REFERENCES contact_messages (id),
+  KEY ix_notification_outbox_status (status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS enquiry_attempts (
+  id BIGINT NOT NULL AUTO_INCREMENT,
+  ip VARCHAR(64) NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY ix_enquiry_attempts_ip (ip),
+  KEY ix_enquiry_attempts_created_at (created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS testimonials (

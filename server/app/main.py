@@ -10,7 +10,9 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.api.v1.account import router as account_router
+from app.api.v1.contact import router as contact_router
 from app.api.v1.auth import router as auth_router
+from app.api.v1.groups import router as groups_router
 from app.api.v1.home import router as home_router
 from app.api.v1.listings import router as listings_router
 from app.core.config import get_settings
@@ -133,6 +135,8 @@ def create_app() -> FastAPI:
     app.include_router(account_router, prefix="/api/v1")
     app.include_router(home_router, prefix="/api/v1")
     app.include_router(listings_router, prefix="/api/v1")
+    app.include_router(groups_router, prefix="/api/v1")
+    app.include_router(contact_router, prefix="/api/v1")
     return app
 
 

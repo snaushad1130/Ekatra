@@ -38,6 +38,19 @@ def current_user(request: Request, db: Session = Depends(get_db)) -> User:
     return user
 
 
+def optional_buyer(request: Request, db: Session = Depends(get_db)) -> User | None:
+    user_id = request.session.get("user_id") if hasattr(request, "session") else None
+    if not user_id:
+        return None
+    try:
+        user = db.get(User, int(user_id))
+    except (TypeError, ValueError):
+        return None
+    if user is None or user.role != "buyer":
+        return None
+    return user
+
+
 def require_buyer(user: User = Depends(current_user)) -> User:
     if user.role != "buyer" or user.profile is None:
         raise HTTPException(

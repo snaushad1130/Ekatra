@@ -207,6 +207,7 @@ export function AppStateProvider({ children }) {
           f.session = {
             ...N,
           };
+          f.recent = ['p1', 'p8', 'p6'];
         });
       },
       logout() {
@@ -220,6 +221,7 @@ export function AppStateProvider({ children }) {
         let session = toSession(p);
         i((N) => {
           N.session = session;
+          if (session.role === 'buyer') N.recent = [];
         });
         if (session.role === 'buyer') {
           getSaved()
@@ -926,6 +928,16 @@ export function AppStateProvider({ children }) {
           f.guestHome = p;
         });
       },
+      adoptMemberships(ids) {
+        i((f) => {
+          if (!f.session || !f.session.fromApi || f.session.role !== 'buyer') return;
+          let next = {};
+          (ids || []).forEach((id) => {
+            next[id] = true;
+          });
+          f.joinedBy[f.session.refId] = next;
+        });
+      },
     },
     guestRow = (kind, id) => {
       let bag = t.guestHome && t.guestHome[kind];
@@ -968,6 +980,7 @@ export function AppStateProvider({ children }) {
         if (!live || !account) return;
         i((state) => {
           state.session = toSession(account);
+          if (account.role === 'buyer') state.recent = [];
         });
         if (account.role !== 'buyer') return null;
         return getSaved();

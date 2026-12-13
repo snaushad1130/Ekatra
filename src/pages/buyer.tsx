@@ -1,6 +1,7 @@
 // @ts-nocheck
 // Buyer-facing pages: explore, property detail, dashboard and account.
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { getDashboard } from '../api/dashboard';
 import { getListings } from '../api/listings';
 import { AMENITIES, CATEGORIES, CITIES, LOCALITIES } from '../data/seed';
 import {
@@ -48,21 +49,62 @@ import { GroupCounts, PropertyCard, PropertyImage, TierLadder } from '../compone
 import { JoinGroupModal } from './groups';
 import { changePassword, updateAccount } from '../api/identity';
 export function BuyerDashboard({ go: e }) {
-  let { s: t, sel } = useApp(),
+  let { s: t, a: actions, sel } = useApp(),
     r = useIsMobile(),
     a = sel.me(),
     [i, s] = useState(''),
-    o = t.groups.filter((c) => t.joined[c.id]),
-    l = o
-      .filter((c) => isGroupLive(c) || c.status === 'Booking in progress')
-      .reduce((c, w) => c + (w.regular - currentPrice(w)), 0),
-    m = t.visits.filter(
-      (c) => c.buyerId === a.id && ['Confirmed', 'Requested', 'Rescheduled'].includes(c.status),
-    ),
-    h = sel
-      .publicProps()
-      .filter((c) => (a.prefs || []).includes(c.category) && !t.favs.includes(c.id))
-      .slice(0, r ? 4 : 3);
+    [dash, setDash] = useState(null),
+    homeRef = useRef(t.guestHome),
+    fromApi = !!(t.session && t.session.fromApi && t.session.role === 'buyer');
+  homeRef.current = t.guestHome;
+  useEffect(() => {
+    if (!fromApi) return undefined;
+    let live = true;
+    getDashboard()
+      .then((data) => {
+        if (!live) return;
+        setDash({ failed: false, ...data });
+        actions.adoptGuestHome(mergeLookups(homeRef.current, data.lookups));
+      })
+      .catch(() => {
+        if (live) setDash({ failed: true });
+      });
+    return () => {
+      live = false;
+    };
+  }, [fromApi]);
+  let usingApi = fromApi && dash && !dash.failed,
+    apiEmpty = fromApi && (!dash || dash.failed),
+    o = usingApi
+      ? dash.groups
+      : apiEmpty
+        ? []
+        : t.groups.filter((c) => t.joined[c.id]),
+    l = usingApi
+      ? dash.savings
+      : apiEmpty
+        ? 0
+        : o
+            .filter((c) => isGroupLive(c) || c.status === 'Booking in progress')
+            .reduce((c, w) => c + (w.regular - currentPrice(w)), 0),
+    joinedCount = usingApi ? dash.joined : o.length,
+    activeCount = usingApi ? dash.active : o.filter(isGroupLive).length,
+    savedCount = usingApi ? dash.savedCount : apiEmpty ? 0 : t.favs.length,
+    savedCards = usingApi ? dash.saved : apiEmpty ? [] : null,
+    m = fromApi
+      ? []
+      : t.visits.filter(
+          (c) => c.buyerId === a.id && ['Confirmed', 'Requested', 'Rescheduled'].includes(c.status),
+        ),
+    h = usingApi
+      ? dash.recommendations
+      : apiEmpty
+        ? []
+        : sel
+            .publicProps()
+            .filter((c) => (a.prefs || []).includes(c.category) && !t.favs.includes(c.id))
+            .slice(0, r ? 4 : 3),
+    notes = fromApi ? [] : t.notifs.buyer.slice(0, 4);
   return (
     <div className="page">
       <div className="welcome">
@@ -74,7 +116,7 @@ export function BuyerDashboard({ go: e }) {
           </h1>
           <p>
             {'You are in '}
-            {o.length}
+            {joinedCount}
             {' groups with an estimated '}
             {formatPrice(l)}
             {' in builder-approved savings so far.'}
@@ -105,10 +147,10 @@ export function BuyerDashboard({ go: e }) {
       <div className="grid4 stats">
         <StatCard
           label="Active groups"
-          value={o.filter(isGroupLive).length}
+          value={activeCount}
           icon="users"
           tone="emerald"
-          sub={`${o.length} total joined`}
+          sub={`${joinedCount} total joined`}
         />
         <StatCard
           label="Approved savings (est.)"
@@ -119,7 +161,7 @@ export function BuyerDashboard({ go: e }) {
         />
         <StatCard
           label="Saved properties"
-          value={t.favs.length}
+          value={savedCount}
           icon="heart"
           tone="navy"
           sub={`${t.compare.length} in compare`}
@@ -250,15 +292,14 @@ export function BuyerDashboard({ go: e }) {
                 </Button>
               }
             />
-            {t.favs.slice(0, 3).map((c) => {
-              let w = sel.prop(c);
+            {(savedCards || t.favs.slice(0, 3).map((c) => sel.prop(c)).filter(Boolean)).map((w) => {
               return (
                 <div
-                  key={c}
+                  key={w.id}
                   className="fav-row"
                   onClick={() =>
                     e('property', {
-                      id: c,
+                      id: w.id,
                     })
                   }
                 >
@@ -275,7 +316,9 @@ export function BuyerDashboard({ go: e }) {
                 </div>
               );
             })}
-            {!t.favs.length && <EmptyState icon="heart" title="No saved properties" />}
+            {!(savedCards ? savedCards.length : t.favs.length) && (
+              <EmptyState icon="heart" title="No saved properties" />
+            )}
           </Card>
           <Card>
             <SectionHead
@@ -286,7 +329,7 @@ export function BuyerDashboard({ go: e }) {
                 </Button>
               }
             />
-            {t.notifs.buyer.slice(0, 4).map((c) => (
+            {notes.map((c) => (
               <div
                 key={c.id}
                 className={cx('notif-mini', !c.read && 'unread')}
