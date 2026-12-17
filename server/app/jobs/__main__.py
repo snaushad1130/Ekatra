@@ -4,6 +4,8 @@ from sqlalchemy import text
 
 from app.core.db import SessionLocal
 from app.core.logging import get_logger, setup_logging
+from app.modules.catalog.logos import resize_builder_logos
+from app.modules.identity.photos import resize_pending
 from app.modules.notifications.service import deliver_contact_mail
 
 setup_logging()
@@ -19,6 +21,33 @@ def main() -> None:
         if locked:
             try:
                 status = deliver_contact_mail(db)
+                try:
+                    resized = resize_pending(db) + resize_builder_logos(db)
+                except Exception:
+                    log.exception(
+                        "resize photos failed",
+                        extra={
+                            "source": "cron",
+                            "request_id": "resize_photos",
+                            "route": "resize_photos",
+                            "status": 500,
+                            "duration_ms": int((time.perf_counter() - started) * 1000),
+                            "user_id": "-",
+                        },
+                    )
+                else:
+                    if resized:
+                        log.info(
+                            "resize photos",
+                            extra={
+                                "source": "cron",
+                                "request_id": "resize_photos",
+                                "route": "resize_photos",
+                                "status": "ok",
+                                "duration_ms": int((time.perf_counter() - started) * 1000),
+                                "user_id": "-",
+                            },
+                        )
             finally:
                 db.execute(text("SELECT RELEASE_LOCK('ekatra_jobs')"))
                 db.commit()

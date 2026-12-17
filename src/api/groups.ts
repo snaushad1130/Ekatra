@@ -154,6 +154,16 @@ const mapGroups = (raw: GroupsResponse): GroupsPayload => {
   };
 };
 
+export const asStoredGroup = (row: GroupRow & { flagged?: boolean }) => {
+  const mapped = mapGroups({ total: 1, groups: [row] });
+  return {
+    ...mapped.groups[0],
+    builder: row.builder_name,
+    flagged: !!row.flagged,
+    lookups: mapped.lookups,
+  };
+};
+
 const setIf = (params: URLSearchParams, key: string, value?: string) => {
   if (value) params.set(key, value);
 };

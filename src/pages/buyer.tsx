@@ -1,7 +1,10 @@
 // @ts-nocheck
 // Buyer-facing pages: explore, property detail, dashboard and account.
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { asAppBooking, getBookings, payBookingToken } from '../api/bookings';
+import { getBuilderNotifications, markBuilderNotifications } from '../api/builder';
 import { getDashboard } from '../api/dashboard';
+import { createEnquiry } from '../api/enquiries';
 import { getListings } from '../api/listings';
 import { AMENITIES, CATEGORIES, CITIES, LOCALITIES } from '../data/seed';
 import {
@@ -13,6 +16,7 @@ import {
   maxTierTarget,
   nextTier,
   useApp,
+  asBuilderNote,
 } from '../state/AppState';
 import { useNav } from '../state/nav';
 import {
@@ -47,7 +51,8 @@ import {
 } from '../components/ui';
 import { GroupCounts, PropertyCard, PropertyImage, TierLadder } from '../components/cards';
 import { JoinGroupModal } from './groups';
-import { changePassword, updateAccount } from '../api/identity';
+import { apiBaseUrl } from '../config';
+import { changePassword, updateAccount, uploadPhoto, verifyMobileOtp } from '../api/identity';
 export function BuyerDashboard({ go: e }) {
   let { s: t, a: actions, sel } = useApp(),
     r = useIsMobile(),
@@ -91,11 +96,10 @@ export function BuyerDashboard({ go: e }) {
     activeCount = usingApi ? dash.active : o.filter(isGroupLive).length,
     savedCount = usingApi ? dash.savedCount : apiEmpty ? 0 : t.favs.length,
     savedCards = usingApi ? dash.saved : apiEmpty ? [] : null,
-    m = fromApi
-      ? []
-      : t.visits.filter(
-          (c) => c.buyerId === a.id && ['Confirmed', 'Requested', 'Rescheduled'].includes(c.status),
-        ),
+    buyerKey = a && (a.refId || a.id),
+    m = t.visits.filter(
+      (c) => c.buyerId === buyerKey && ['Confirmed', 'Requested', 'Rescheduled'].includes(c.status),
+    ),
     h = usingApi
       ? dash.recommendations
       : apiEmpty
@@ -503,13 +507,14 @@ export function ExplorePage({ go: e, params }) {
           total: data.total,
           items: data.listings,
           localities: data.localities,
+          categories: data.categories || [],
         });
         actions.adoptGuestHome(mergeLookups(homeRef.current, data.lookups));
         setLoading(false);
       })
       .catch(() => {
         if (!live) return;
-        setRemote({ failed: true, total: 0, items: [], localities: [] });
+        setRemote({ failed: true, total: 0, items: [], localities: [], categories: [] });
         setLoading(false);
       });
     return () => {
@@ -585,6 +590,7 @@ export function ExplorePage({ go: e, params }) {
         set={N}
         builders={n.builders}
         localities={usingApi ? remote.localities : null}
+        categories={usingApi ? remote.categories : null}
       />
     ),
     loadMore = () => {
@@ -600,6 +606,7 @@ export function ExplorePage({ go: e, params }) {
               ...prev,
               total: data.total,
               localities: data.localities,
+              categories: data.categories || prev.categories,
               items: [...prev.items, ...data.listings.filter((item) => !seen.has(item.id))],
             };
           });
@@ -875,7 +882,7 @@ const describeFilters = (e, t, n) => {
     }[e] || e
   );
 };
-function FiltersPanel({ f, set, builders, localities }) {
+function FiltersPanel({ f, set, builders, localities, categories }) {
   let [r, a] = useState(false);
   return (
     <div className="stack16 filt">
@@ -918,7 +925,7 @@ function FiltersPanel({ f, set, builders, localities }) {
             value: '',
             label: 'All categories',
           },
-          ...CATEGORIES.map((i) => i.id),
+          ...(categories || CATEGORIES.map((i) => i.id)),
         ]}
       />
       <Field label="Configuration">
@@ -1725,23 +1732,36 @@ function SiteVisitModal({ open: e, onClose: t, propertyId, reschedule }) {
     [o, l] = useState(propertyId || a.favs[0] || 'p1'),
     [m, h] = useState(''),
     [c, w] = useState(''),
-    [C, x] = useState(false);
+    [C, x] = useState(false),
+    [busy, setBusy] = useState(false),
+    [key, setKey] = useState('');
   useEffect(() => {
-    e && (x(false), h(''), w(''), propertyId && l(propertyId));
+    if (!e) return;
+    x(false);
+    h('');
+    w('');
+    setBusy(false);
+    propertyId && l(propertyId);
+    setKey(crypto.randomUUID());
   }, [e]);
-  let p = Array.from(
-      {
-        length: 10,
-      },
-      (g, S) => {
-        let I = new Date('2026-11-23');
-        return (I.setDate(I.getDate() + S), I.toISOString().slice(0, 10));
-      },
-    ),
-    N = {
-      '2026-11-28': ['12:00 PM'],
-      '2026-11-29': ['11:30 AM', '04:00 PM'],
-    },
+  let start = new Date();
+  start.setHours(12, 0, 0, 0);
+  let p = Array.from({ length: 10 }, (g, S) => {
+      let I = new Date(start);
+      I.setDate(start.getDate() + S);
+      let month = String(I.getMonth() + 1).padStart(2, '0');
+      let day = String(I.getDate()).padStart(2, '0');
+      return `${I.getFullYear()}-${month}-${day}`;
+    }),
+    held = a.visits
+      .filter(
+        (g) =>
+          g.propertyId === o &&
+          g.date === m &&
+          g.id !== reschedule &&
+          ['Requested', 'Confirmed', 'Rescheduled'].includes(g.status),
+      )
+      .map((g) => g.slot),
     f = ['10:30 AM', '11:30 AM', '12:00 PM', '03:00 PM', '04:00 PM', '05:00 PM'];
   return (
     <Modal
@@ -1757,16 +1777,20 @@ function SiteVisitModal({ open: e, onClose: t, propertyId, reschedule }) {
               Cancel
             </Button>
             <Button
-              disabled={!m || !c}
+              disabled={!m || !c || busy}
               onClick={() => {
-                (reschedule
+                if (busy) return;
+                setBusy(true);
+                let pending = reschedule
                   ? i.setVisit(reschedule, {
                       date: m,
                       slot: c,
                       status: 'Rescheduled',
                     })
-                  : i.requestVisit(o, m, c),
-                  x(true));
+                  : i.requestVisit(o, m, c, key);
+                Promise.resolve(pending)
+                  .then(() => x(true))
+                  .catch(() => setBusy(false));
               }}
             >
               {reschedule ? 'Confirm new slot' : 'Request visit'}
@@ -1803,7 +1827,7 @@ function SiteVisitModal({ open: e, onClose: t, propertyId, reschedule }) {
           <Field label="Preferred date">
             <div className="date-strip">
               {p.map((g) => {
-                let S = new Date(g),
+                let S = new Date(`${g}T12:00:00`),
                   I = S.getDay() === 0;
                 return (
                   <button
@@ -1835,7 +1859,7 @@ function SiteVisitModal({ open: e, onClose: t, propertyId, reschedule }) {
             <Field label="Available time slots">
               <div className="slot-grid">
                 {f.map((g) => {
-                  let S = (N[m] || []).includes(g);
+                  let S = held.includes(g);
                   return (
                     <button
                       key={g}
@@ -1857,9 +1881,20 @@ function SiteVisitModal({ open: e, onClose: t, propertyId, reschedule }) {
   );
 }
 function ContactBuilderModal({ open: e, onClose: t, p: n }) {
-  let { a: r } = useApp(),
+  let { a: r, s: app, toast } = useApp(),
+    live = !!(app.session && app.session.fromApi && app.session.role === 'buyer'),
     [a, i] = useState(''),
-    [s, o] = useState('');
+    [s, o] = useState(''),
+    [busy, setBusy] = useState(false),
+    [saveKey, setSaveKey] = useState('');
+  useEffect(() => {
+    if (!e) return;
+    setSaveKey(
+      typeof crypto !== 'undefined' && crypto.randomUUID
+        ? crypto.randomUUID().replace(/-/g, '').slice(0, 24)
+        : `enquiry${Date.now()}`,
+    );
+  }, [e]);
   return (
     <Modal
       open={e}
@@ -1868,16 +1903,35 @@ function ContactBuilderModal({ open: e, onClose: t, p: n }) {
       sub={n.title}
       footer={
         <>
-          <Button v="ghost" onClick={t}>
+          <Button v="ghost" onClick={t} disabled={busy}>
             Cancel
           </Button>
           <Button
+            disabled={busy}
             onClick={() => {
-              if (a.trim().length < 8) {
+              let message = a.trim();
+              if (message.length < 8) {
                 o('Please write a short message (8+ characters)');
                 return;
               }
-              (r.enquire(n.id, a), i(''), t());
+              if (!live) {
+                r.enquire(n.id, a);
+                i('');
+                t();
+                return;
+              }
+              if (busy) return;
+              setBusy(true);
+              createEnquiry(n.id, message, saveKey)
+                .then(() => {
+                  i('');
+                  t();
+                  toast('Enquiry sent to the builder');
+                })
+                .catch((err) => {
+                  o((err && err.message) || 'Could not send the enquiry');
+                })
+                .finally(() => setBusy(false));
             }}
           >
             Send enquiry
@@ -1907,6 +1961,7 @@ function ContactBuilderModal({ open: e, onClose: t, p: n }) {
         label="Your message"
         value={a}
         error={s}
+        maxLength={500}
         onChange={(l) => {
           (i(l.target.value), o(''));
         }}
@@ -2156,7 +2211,8 @@ export function VisitsPage({ go: e }) {
     [o, l] = useState(null),
     [m, h] = useState(null),
     [c, w] = useState('upcoming'),
-    C = t.visits.filter((p) => p.buyerId === a.id),
+    buyerKey = a && (a.refId || a.id),
+    C = t.visits.filter((p) => p.buyerId === buyerKey),
     x = C.filter((p) =>
       c === 'upcoming'
         ? ['Requested', 'Confirmed', 'Rescheduled'].includes(p.status)
@@ -2276,20 +2332,45 @@ export function VisitsPage({ go: e }) {
         confirmLabel="Cancel visit"
         tone="danger"
         onConfirm={() => {
-          n.setVisit(m.id, {
-            status: 'Cancelled',
-          });
+          Promise.resolve(
+            n.setVisit(m.id, {
+              status: 'Cancelled',
+            }),
+          ).catch(() => {});
         }}
       />
     </div>
   );
 }
 export function BookingsPage({ go: e }) {
-  let { s: t, a: n, sel } = useApp(),
+  let { s: t, a: n, sel, toast } = useApp(),
     a = sel.me(),
+    fromApi = !!(t.session && t.session.fromApi && t.session.role === 'buyer'),
     [i, s] = useState(null),
     [o, l] = useState(null),
-    m = t.bookings.filter((c) => c.buyerId === a.id),
+    [remote, setRemote] = useState(null),
+    [phase, setPhase] = useState(fromApi ? 'loading' : 'ready'),
+    saving = useRef(false);
+  useEffect(() => {
+    if (!fromApi) return undefined;
+    let current = true;
+    getBookings()
+      .then((data) => {
+        if (!current) return;
+        setRemote(data.bookings || []);
+        setPhase('ready');
+      })
+      .catch(() => {
+        if (!current) return;
+        setPhase('failed');
+      });
+    return () => {
+      current = false;
+    };
+  }, [fromApi]);
+  let m = fromApi
+      ? (remote || []).map((row) => asAppBooking(row, a && a.id))
+      : t.bookings.filter((c) => a && c.buyerId === a.id),
     h = [
       ['Allotment letter (draft)', 'Awaiting builder', 'bk1'],
       ['Cost sheet \u2014 B-1104', 'Available', 'bk1'],
@@ -2317,9 +2398,13 @@ export function BookingsPage({ go: e }) {
         payments would follow the builder's own escrow or bank process.
       </Notice>
       <div className="stack16 mt16">
-        {m.map((c) => {
-          let w = sel.prop(c.propertyId),
-            C = sel.group(c.groupId);
+        {phase === 'loading' ? null : phase === 'failed' ? (
+          <p className="xs muted">Bookings could not be loaded.</p>
+        ) : m.map((c) => {
+          let w = c.propertyTitle ? { title: c.propertyTitle } : sel.prop(c.propertyId),
+            C = c.groupName ? { name: c.groupName } : sel.group(c.groupId),
+            projectName = c.projectName || ((sel.proj(w.projectId) || {}).name),
+            builderName = c.builderName || ((sel.builder(w.builderId) || {}).name);
           return (
             <Card key={c.id}>
               <div className="row between wrap gap8">
@@ -2334,7 +2419,7 @@ export function BookingsPage({ go: e }) {
                     {c.unit}
                   </h3>
                   <div className="small muted">
-                    {sel.proj(w.projectId).name}
+                    {projectName}
                     {' \xB7 Group: '}
                     {C == null ? void 0 : C.name}
                   </div>
@@ -2352,6 +2437,14 @@ export function BookingsPage({ go: e }) {
                   </div>
                 ))}
               </div>
+              {c.payment && (
+                <p className="small muted">
+                  {'Token (simulated) \xB7 '}
+                  {formatINR(c.payment.amount)}
+                  {' \xB7 '}
+                  {c.payment.status}
+                </p>
+              )}
               <div className="row gap8 wrap">
                 {c.step === 2 && (
                   <Button v="emerald" icon="wallet" onClick={() => s(c)}>
@@ -2361,7 +2454,7 @@ export function BookingsPage({ go: e }) {
                 {c.step === 0 && (
                   <span className="small muted">
                     {'Waiting for '}
-                    {sel.builder(w.builderId).name}
+                    {builderName}
                     {' to accept your request.'}
                   </span>
                 )}
@@ -2385,7 +2478,7 @@ export function BookingsPage({ go: e }) {
             </Card>
           );
         })}
-        {!m.length && (
+        {phase === 'ready' && !m.length && (
           <EmptyState
             icon="file"
             title="No bookings yet"
@@ -2440,7 +2533,27 @@ export function BookingsPage({ go: e }) {
             <Button
               v="emerald"
               onClick={() => {
-                (n.payToken(i.id), s(null));
+                if (!fromApi) {
+                  n.payToken(i.id);
+                  s(null);
+                  return;
+                }
+                if (saving.current) return;
+                saving.current = true;
+                payBookingToken(i.id)
+                  .then((data) => {
+                    setRemote((rows) =>
+                      (rows || []).map((row) => (row.id === data.booking.id ? data.booking : row)),
+                    );
+                    s(null);
+                    toast('Simulated token payment recorded \u2014 no real money moved.');
+                  })
+                  .catch((error) => {
+                    toast((error && error.message) || 'Could not record the token', 'err');
+                  })
+                  .finally(() => {
+                    saving.current = false;
+                  });
               }}
             >
               Simulate payment of ₹5,00,000
@@ -2504,6 +2617,12 @@ export function ProfilePage({ go: e }) {
       confirm: '',
     }),
     [pwErr, setPwErr] = useState(''),
+    [pwBusy, setPwBusy] = useState(false),
+    [pendingPhone, setPendingPhone] = useState(''),
+    [phoneCode, setPhoneCode] = useState(''),
+    [phoneErr, setPhoneErr] = useState(''),
+    [phoneBusy, setPhoneBusy] = useState(false),
+    [photoFailed, setPhotoFailed] = useState(false),
     { toast } = useApp();
   return (
     <div className="page">
@@ -2554,28 +2673,50 @@ export function ProfilePage({ go: e }) {
               <h3>{s.name}</h3>
               <div className="small muted">{a.email}</div>
               <Badge tone="emerald" icon="shieldok">
-                Phone verified
+                Verified
               </Badge>
             </div>
           </div>
-          {w && <img src={w} alt="Profile preview" className="photo-prev" />}
+          {(w || (a.photo && !photoFailed)) && (
+            <img
+              src={w || `${apiBaseUrl}/account/photo`}
+              alt="Profile preview"
+              className="photo-prev"
+              onError={() => setPhotoFailed(true)}
+            />
+          )}
           <label className="btn btn-outline btn-sm">
             <Icon n="upload" s={15} />
             Change photo
             <input
               type="file"
-              accept="image/*"
+              accept="image/jpeg,image/png,image/webp"
               hidden={true}
               onChange={(g) => {
-                let S = g.target.files[0];
-                if (S) {
-                  let I = new FileReader();
-                  ((I.onload = () => C(I.result)), I.readAsDataURL(S));
-                }
+                let S = g.target.files && g.target.files[0];
+                g.target.value = '';
+                if (!S) return;
+                let I = new FileReader();
+                I.onload = () => C(I.result);
+                I.readAsDataURL(S);
+                if (!a.fromApi) return;
+                uploadPhoto(S)
+                  .then((account) => {
+                    setPhotoFailed(false);
+                    n.adoptSession(account);
+                  })
+                  .catch((err) => {
+                    C(null);
+                    toast((err && err.message) || 'Could not save the photo', 'err');
+                  });
               }}
             />
           </label>
-          <p className="xs muted mt8">Preview only — stored in this browser session.</p>
+          <p className="xs muted mt8">
+            {a.fromApi
+              ? 'Saved with your account. A new photo appears after it is prepared.'
+              : 'Preview only — stored in this browser session.'}
+          </p>
         </Card>
         <div className="stack16">
           <Card>
@@ -2763,8 +2904,10 @@ export function ProfilePage({ go: e }) {
             </div>
           </Card>
           <div className="row gap8 end">
-            <Button
+              <Button
               onClick={async () => {
+                let phoneDigits = (value) => (value || '').replace(/\D/g, '');
+                let phoneChanged = phoneDigits(s.phone) !== phoneDigits(a.phone);
                 if (!a.fromApi) {
                   n.updateProfile({
                     name: s.name,
@@ -2780,7 +2923,7 @@ export function ProfilePage({ go: e }) {
                   n.adoptSession(
                     await updateAccount({
                       name: s.name,
-                      phone: s.phone,
+                      phone: phoneChanged ? a.phone : s.phone,
                       city: s.city,
                       cities: s.cities,
                       prefs: s.prefs,
@@ -2789,6 +2932,13 @@ export function ProfilePage({ go: e }) {
                       notifications: l,
                     }),
                   );
+                  if (phoneChanged) {
+                    setPhoneCode('');
+                    setPhoneErr('');
+                    setPendingPhone(s.phone);
+                    toast('Enter the code to confirm your new mobile number', 'info');
+                    return;
+                  }
                   toast('Profile updated');
                 } catch (err) {
                   toast(err.message || 'Could not save the profile', 'err');
@@ -2801,6 +2951,84 @@ export function ProfilePage({ go: e }) {
         </div>
       </div>
       <Modal
+        open={!!pendingPhone}
+        onClose={() => {
+          if (phoneBusy) return;
+          o({
+            ...s,
+            phone: a.phone,
+          });
+          setPendingPhone('');
+        }}
+        title="Confirm your new mobile number"
+        footer={
+          <>
+            <Button
+              v="ghost"
+              onClick={() => {
+                if (phoneBusy) return;
+                o({
+                  ...s,
+                  phone: a.phone,
+                });
+                setPendingPhone('');
+              }}
+            >
+              Cancel
+            </Button>
+            <Button
+              disabled={phoneBusy || phoneCode.trim().length < 4}
+              onClick={async () => {
+                if (phoneBusy) return;
+                setPhoneBusy(true);
+                setPhoneErr('');
+                try {
+                  n.adoptSession(
+                    await verifyMobileOtp({
+                      purpose: 'change_phone',
+                      phone: pendingPhone,
+                      code: phoneCode.trim(),
+                    }),
+                  );
+                  o({
+                    ...s,
+                    phone: pendingPhone,
+                  });
+                  setPendingPhone('');
+                  toast('Mobile number updated');
+                } catch (err) {
+                  setPhoneErr((err && err.message) || 'That code is incorrect.');
+                } finally {
+                  setPhoneBusy(false);
+                }
+              }}
+            >
+              Confirm number
+            </Button>
+          </>
+        }
+      >
+        <div className="stack12">
+          <p className="small muted">
+            Enter the code sent by SMS. Your current number stays verified until this code matches.
+          </p>
+          <Input
+            label="Code"
+            value={phoneCode}
+            onChange={(g) => {
+              setPhoneCode(g.target.value);
+              setPhoneErr('');
+            }}
+          />
+          {phoneErr && (
+            <div className="form-err">
+              <Icon n="alert" s={15} />
+              {phoneErr}
+            </div>
+          )}
+        </div>
+      </Modal>
+      <Modal
         open={h}
         onClose={() => c(false)}
         title="Change password"
@@ -2810,16 +3038,27 @@ export function ProfilePage({ go: e }) {
               Cancel
             </Button>
             <Button
+              disabled={pwBusy}
               onClick={async () => {
+                if (pwBusy) return;
                 if (!a.fromApi) {
                   c(false);
                   toast('Password for this prototype session is not stored by the account API', 'info');
+                  return;
+                }
+                if (!pw.current || !pw.next || !pw.confirm) {
+                  setPwErr('Enter your current password and a new password.');
                   return;
                 }
                 if (pw.next !== pw.confirm) {
                   setPwErr('Passwords do not match');
                   return;
                 }
+                if (pw.next.length < 8 || !/[A-Z]/.test(pw.next) || !/[0-9]/.test(pw.next)) {
+                  setPwErr('Use 8 or more characters with a capital letter and a number.');
+                  return;
+                }
+                setPwBusy(true);
                 try {
                   n.adoptSession(await changePassword(pw.current, pw.next));
                   setPw({
@@ -2827,10 +3066,13 @@ export function ProfilePage({ go: e }) {
                     next: '',
                     confirm: '',
                   });
+                  setPwErr('');
                   c(false);
                   toast('Password updated');
                 } catch (err) {
                   setPwErr(err.message || 'Could not update the password');
+                } finally {
+                  setPwBusy(false);
                 }
               }}
             >
@@ -2855,6 +3097,7 @@ export function ProfilePage({ go: e }) {
             label="New password"
             type="password"
             value={pw.next}
+            hint="Use 8 or more characters with a capital letter and a number."
             onChange={(g) =>
               setPw({
                 ...pw,
@@ -2885,14 +3128,51 @@ export function ProfilePage({ go: e }) {
   );
 }
 export function NotificationsPage({ go: e }) {
-  let { s: t, a: n } = useApp(),
+  let { s: t, a: n, toast } = useApp(),
     r = t.session.role,
+    live = !!(t.session && t.session.fromApi && r === 'builder'),
+    [busy, setBusy] = useState(false),
+    saving = useRef(false),
     [a, i] = useState('inbox'),
-    [s, o] = useState('email'),
-    l = t.notifs[r],
+    [s, o] = useState('email');
+  useEffect(() => {
+    if (!live) return undefined;
+    let current = true;
+    getBuilderNotifications()
+      .then((data) => {
+        if (!current) return;
+        n.rememberBuilderNotes((data.notifications || []).map(asBuilderNote));
+      })
+      .catch(() => undefined);
+    return () => {
+      current = false;
+    };
+  }, [live]);
+  let l = live ? t.builderNotes || [] : t.notifs[r] || [],
+    waiting = live && t.builderNotes == null,
     m = l[0] || {
       title: 'Group update',
       body: '',
+    },
+    run = (next, keys, after) => {
+      if (saving.current || !t.builderNotes) return;
+      let previous = t.builderNotes;
+      saving.current = true;
+      setBusy(true);
+      n.rememberBuilderNotes(next);
+      markBuilderNotifications(keys)
+        .then((data) => {
+          n.rememberBuilderNotes((data.notifications || []).map(asBuilderNote));
+          if (after) after();
+        })
+        .catch((err) => {
+          n.rememberBuilderNotes(previous);
+          toast((err && err.message) || 'Could not update the notifications', 'err');
+        })
+        .finally(() => {
+          saving.current = false;
+          setBusy(false);
+        });
     };
   return (
     <div className="page">
@@ -2909,7 +3189,23 @@ export function NotificationsPage({ go: e }) {
           },
         ]}
         actions={
-          <Button v="ghost" size="sm" onClick={() => n.markRead(r)}>
+          <Button
+            v="ghost"
+            size="sm"
+            disabled={busy}
+            onClick={() => {
+              if (!live) {
+                n.markRead(r);
+                return;
+              }
+              let keys = l.filter((h) => !h.read).map((h) => h.id);
+              if (!keys.length) return;
+              run(
+                l.map((h) => ({ ...h, read: true })),
+                keys,
+              );
+            }}
+          >
             Mark all read
           </Button>
         }
@@ -2931,12 +3227,13 @@ export function NotificationsPage({ go: e }) {
       />
       {a === 'inbox' ? (
         <Card pad={false} className="mt16">
-          {l.map((h) => (
+          {!waiting &&
+            l.map((h) => (
             <div
               key={h.id}
               className={cx('notif', !h.read && 'unread')}
               onClick={() => {
-                (n.markRead(r, h.id),
+                let open = () =>
                   e(
                     h.to[0],
                     h.to[1]
@@ -2944,7 +3241,21 @@ export function NotificationsPage({ go: e }) {
                           id: h.to[1],
                         }
                       : void 0,
-                  ));
+                  );
+                if (!h.fromStore) {
+                  n.markRead(r, h.id);
+                  open();
+                  return;
+                }
+                if (h.read || saving.current) {
+                  if (!saving.current) open();
+                  return;
+                }
+                run(
+                  l.map((row) => (row.id === h.id ? { ...row, read: true } : row)),
+                  [h.id],
+                );
+                open();
               }}
             >
               <span className="notif-ic">
@@ -2958,7 +3269,7 @@ export function NotificationsPage({ go: e }) {
               {!h.read && <span className="unread-dot" />}
             </div>
           ))}
-          {!l.length && <EmptyState icon="bell" title="You're all caught up" />}
+          {!waiting && !l.length && <EmptyState icon="bell" title="You're all caught up" />}
         </Card>
       ) : (
         <div className="mt16">
@@ -2978,7 +3289,9 @@ export function NotificationsPage({ go: e }) {
             <EmailPreview ch={s} n={m} />
           </div>
           <p className="xs muted center mt12">
-            Simulated previews — no messages are sent from this prototype.
+            {live
+              ? 'These previews are not sent.'
+              : 'Simulated previews — no messages are sent from this prototype.'}
           </p>
         </div>
       )}

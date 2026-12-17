@@ -47,6 +47,10 @@ BEGIN
   LEFT JOIN groups AS g ON g.id = p.group_id
   WHERE p.listing_status = 'Published'
     AND EXISTS (
+      SELECT 1 FROM categories AS visible
+      WHERE visible.name = p.category AND visible.enabled = 1
+    )
+    AND EXISTS (
       SELECT 1
       FROM JSON_TABLE(
         bp.prefs,

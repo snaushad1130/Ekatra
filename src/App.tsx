@@ -334,7 +334,11 @@ export default function App() {
         ? (tt = <AccessRestricted need={D} role={z} go={M} switchRole={re} />)
         : (tt = <Re key={i.page + JSON.stringify(i.params)} go={M} params={i.params} />);
   let Wt =
-      z && !(e.session && e.session.fromApi) ? e.notifs[z].filter((Q) => !Q.read).length : 0,
+      e.session && e.session.fromApi && z === 'builder'
+        ? (e.builderNotes || []).filter((Q) => !Q.read).length
+        : z && !(e.session && e.session.fromApi)
+          ? e.notifs[z].filter((Q) => !Q.read).length
+          : 0,
     Kt = AUTH_PAGES.includes(i.page),
     ws = {
       go: M,

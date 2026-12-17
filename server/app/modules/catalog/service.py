@@ -227,10 +227,18 @@ def load_explore_listings(db: Session, filters: dict) -> dict:
                 db, "list_explore_localities", {"city_name": shared["city_name"]}
             )
         ]
+    names = db.execute(
+        text(
+            "SELECT name FROM categories WHERE enabled = 1 "
+            "ORDER BY sort_order, id LIMIT :row_limit"
+        ),
+        {"row_limit": 50},
+    ).scalars()
     return {
         "total": total,
         "listings": [_explore_row(row) for row in rows],
         "localities": localities,
+        "categories": [_text(name) for name in names],
     }
 
 

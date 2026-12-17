@@ -6,6 +6,8 @@ from sqlalchemy.orm import Session
 from app.api.deps import client_ip, fail, optional_buyer, require_buyer
 from app.core.db import get_db
 from app.core.errors import AuthError
+from app.modules.commerce.schemas import BookingIn
+from app.modules.commerce.service import accept_offer, request_booking
 from app.modules.groups.schemas import JoinIn
 from app.modules.groups.service import join_group, load_group_campaigns
 from app.modules.identity.models import User
@@ -54,5 +56,36 @@ def create_membership(
         fail(AuthError(404, "unknown_group", "That group is not open."))
     try:
         return join_group(db, user.id, seed_key, data.idempotency_key, client_ip(request))
+    except AuthError as error:
+        fail(error)
+
+
+@router.post("/groups/{seed_key}/acceptance")
+def create_acceptance(
+    seed_key: str,
+    request: Request,
+    user: User = Depends(require_buyer),
+    db: Session = Depends(get_db),
+) -> dict:
+    if not re.fullmatch(r"[A-Za-z0-9]{1,16}", seed_key):
+        fail(AuthError(404, "not_found", "That group was not found."))
+    try:
+        return accept_offer(db, user, seed_key, client_ip(request))
+    except AuthError as error:
+        fail(error)
+
+
+@router.post("/groups/{seed_key}/booking", status_code=201)
+def create_booking(
+    seed_key: str,
+    data: BookingIn,
+    request: Request,
+    user: User = Depends(require_buyer),
+    db: Session = Depends(get_db),
+) -> dict:
+    if not re.fullmatch(r"[A-Za-z0-9]{1,16}", seed_key):
+        fail(AuthError(404, "not_found", "That group was not found."))
+    try:
+        return request_booking(db, user, seed_key, data.unit, data.idempotency_key, client_ip(request))
     except AuthError as error:
         fail(error)

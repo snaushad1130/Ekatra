@@ -19,6 +19,7 @@ class User(Base):
     auth_provider: Mapped[str] = mapped_column(String(20), nullable=False)
     google_sub: Mapped[str | None] = mapped_column(String(255), unique=True)
     password_changed_at: Mapped[datetime | None] = mapped_column(DateTime)
+    deactivated_at: Mapped[datetime | None] = mapped_column(DateTime)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
 
@@ -40,6 +41,7 @@ class BuyerProfile(Base):
     notify_tiers: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     notify_visits: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     notify_marketing: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    photo_path: Mapped[str | None] = mapped_column(String(255))
 
     user: Mapped[User] = relationship(back_populates="profile")
 

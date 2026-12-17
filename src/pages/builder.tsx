@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Builder portal pages.
-import { useEffect, useState } from 'react';
-import { AMENITIES, CATEGORIES, CITIES, LOCALITIES, categoryGroup } from '../data/seed';
+import { useEffect, useRef, useState } from 'react';
+import { AMENITIES, CATEGORIES, CITIES, LOCALITIES, categoryGroup, categoryKind } from '../data/seed';
 import { isGroupLive, maxTierTarget, nextTier, reachedTierIndex, useApp } from '../state/AppState';
 import {
   Avatar,
@@ -38,6 +38,7 @@ import {
   useIsMobile,
 } from '../components/ui';
 import { GroupCounts, PropertyImage, TierLadder } from '../components/cards';
+import { builderLogoSrc, createBuilderOffer, createBuilderProject, createBuilderProperty, getBuilderAnalytics, getBuilderBookings, getBuilderDashboard, getBuilderEnquiries, getBuilderOffers, getBuilderProfile, getBuilderProjects, getBuilderProperties, getBuilderVisits, postBuilderGroupUpdate, saveBuilderPricing, setBuilderGroupStatus, setBuilderGroupTier, submitBuilderVerification, updateBuilderBooking, updateBuilderEnquiry, updateBuilderOffer, updateBuilderProfile, updateBuilderVisit, uploadBuilderDocument, uploadBuilderLogo } from '../api/builder';
 const useBuilderData = () => {
   let { s, sel } = useApp(),
     n = sel.me();
@@ -48,8 +49,14 @@ const useBuilderData = () => {
     groups: s.groups.filter((r) => r.builderId === n.id),
   };
 };
+const projectAllowed = (status) => status === 'Approved';
+const waitingForApproval = (status) => status === 'Submitted' || status === 'Under review';
+const verifyPrompt = (status) =>
+  waitingForApproval(status)
+    ? 'Your profile is pending for approval, we need to wait until Admin accepts your profile.'
+    : 'Submit your verification documents before creating a project.';
 const VerificationBanner = ({ me, go }) =>
-  me.verification !== 'Approved' ? (
+  me.verification && me.verification !== 'Approved' ? (
     <Notice tone="warn" title={`Verification: ${me.verification}`}>
       {'Your listings stay hidden from buyers until your company is verified. '}
       <a className="link" onClick={() => go('b-verify')}>
@@ -78,13 +85,44 @@ export function BuilderDashboard({ go: e }) {
       let p = nextTier(x);
       return p && p.n - x.counts.verified <= 3;
     }),
-    C = h.filter((x) => x.step >= 2).reduce((x, p) => x + p.price, 0);
+    C = h.filter((x) => x.step >= 2).reduce((x, p) => x + p.price, 0),
+    live = !!r.fromApi,
+    greeting = (live ? r.name : r.contact).split(' ')[0],
+    [board, setBoard] = useState(null);
+  useEffect(() => {
+    if (!live) return undefined;
+    let current = true;
+    getBuilderDashboard()
+      .then((data) => {
+        if (current) setBoard(data);
+      })
+      .catch(() => {
+        if (current) setBoard(null);
+      });
+    return () => {
+      current = false;
+    };
+  }, [live]);
+  let portalGroups = live
+      ? ((board && board.groups) || []).map((x) => ({
+          id: x.id,
+          name: x.name,
+          status: x.status,
+          counts: { verified: x.verified, interested: x.interested },
+          tiers: x.tiers || [],
+          maxBuyers: x.tiers && x.tiers.length ? x.tiers[x.tiers.length - 1].n : 1,
+        }))
+      : c,
+    near = (live ? portalGroups : c).filter((x) => {
+      let p = nextTier(x);
+      return p && p.n - x.counts.verified <= 3;
+    });
   return (
     <div className="page">
       <PageHead
         go={e}
-        title={`Good evening, ${r.contact.split(' ')[0]}`}
-        sub={r.name}
+        title={`Good evening, ${greeting}`}
+        sub={live ? r.company || r.name : r.name}
         crumbs={[
           {
             label: 'Builder portal',
@@ -112,52 +150,63 @@ export function BuilderDashboard({ go: e }) {
           </>
         }
       />
-      <VerificationBanner me={r} go={e} />
+      <VerificationBanner
+        me={live ? { ...r, verification: board ? board.verification : '' } : r}
+        go={e}
+      />
       <div className="grid4 stats">
         <StatCard
           label="Projects"
-          value={projects.length}
+          value={live ? (board ? board.projects : 0) : projects.length}
           icon="building"
-          sub={`${props.length} properties \xB7 ${props.filter((x) => x.listingStatus === 'Published').length} published`}
+          sub={`${live ? (board ? board.properties : 0) : props.length} properties \xB7 ${live ? (board ? board.published : 0) : props.filter((x) => x.listingStatus === 'Published').length} published`}
         />
         <StatCard
           label="Interested buyers"
-          value={groups.reduce((x, p) => x + p.counts.interested, 0)}
+          value={live ? (board ? board.interested : 0) : groups.reduce((x, p) => x + p.counts.interested, 0)}
           icon="users"
           tone="emerald"
-          trend={18}
-          sub="vs last month"
+          trend={live ? undefined : 18}
+          sub={live ? 'Across your groups' : 'vs last month'}
         />
         <StatCard
           label="Active group campaigns"
-          value={c.length}
+          value={live ? (board ? board.live_groups : 0) : c.length}
           icon="tag"
           tone="gold"
-          sub={`${w.length} approaching next tier`}
+          sub={`${live ? near.length : w.length} approaching next tier`}
         />
         <StatCard
           label="Booking value (accepted)"
-          value={formatPrice(C)}
+          value={formatPrice(live ? 0 : C)}
           icon="wallet"
           tone="blue"
-          sub={`${h.length} booking requests`}
+          sub={`${live ? 0 : h.length} booking requests`}
         />
       </div>
       <div className={o ? 'grid2 stats' : 'grid4 stats mini-stats'}>
         {[
           [
             'Pending approvals',
-            props.filter((x) => x.listingStatus === 'Pending approval').length +
-              projects.filter((x) => x.status === 'Pending approval').length,
+            live
+              ? board
+                ? board.pending
+                : 0
+              : props.filter((x) => x.listingStatus === 'Pending approval').length +
+                projects.filter((x) => x.status === 'Pending approval').length,
             'b-projects',
           ],
-          ['Total enquiries', l.length, 'b-interests'],
-          ['Site visits', m.length, 'b-visits'],
+          ['Total enquiries', live ? (board ? board.enquiries : 0) : l.length, 'b-interests'],
+          ['Site visits', live ? (board ? board.visits : 0) : m.length, 'b-visits'],
           [
             'Completed milestones',
-            groups.filter((x) =>
-              ['Offer confirmed', 'Booking in progress', 'Completed'].includes(x.status),
-            ).length,
+            live
+              ? board
+                ? board.milestones
+                : 0
+              : groups.filter((x) =>
+                  ['Offer confirmed', 'Booking in progress', 'Completed'].includes(x.status),
+                ).length,
             'b-groups',
           ],
         ].map(([x, p, N]) => (
@@ -170,27 +219,29 @@ export function BuilderDashboard({ go: e }) {
       </div>
       <div className="dash-grid">
         <div className="stack24 minw0">
-          <Card>
-            <SectionHead
-              title={'Buyer interest \u2014 last 8 weeks'}
-              sub="Expressions of interest across your projects"
-            />
-            <LineChart
-              labels={['Oct 1', 'Oct 8', 'Oct 15', 'Oct 22', 'Oct 29', 'Nov 5', 'Nov 12', 'Nov 19']}
-              series={[
-                {
-                  name: 'Interested',
-                  color: '#2E3426',
-                  data: [3, 5, 4, 8, 9, 12, 15, 19],
-                },
-                {
-                  name: 'Verified',
-                  color: '#4E6B3A',
-                  data: [2, 3, 3, 6, 7, 9, 12, 14],
-                },
-              ]}
-            />
-          </Card>
+          {!live && (
+            <Card>
+              <SectionHead
+                title={'Buyer interest \u2014 last 8 weeks'}
+                sub="Expressions of interest across your projects"
+              />
+              <LineChart
+                labels={['Oct 1', 'Oct 8', 'Oct 15', 'Oct 22', 'Oct 29', 'Nov 5', 'Nov 12', 'Nov 19']}
+                series={[
+                  {
+                    name: 'Interested',
+                    color: '#2E3426',
+                    data: [3, 5, 4, 8, 9, 12, 15, 19],
+                  },
+                  {
+                    name: 'Verified',
+                    color: '#4E6B3A',
+                    data: [2, 3, 3, 6, 7, 9, 12, 14],
+                  },
+                ]}
+              />
+            </Card>
+          )}
           <Card>
             <SectionHead
               title="Groups approaching targets"
@@ -200,7 +251,7 @@ export function BuilderDashboard({ go: e }) {
                 </Button>
               }
             />
-            {c.map((x) => {
+            {(live ? portalGroups : c).map((x) => {
               let p = nextTier(x);
               return (
                 <div
@@ -236,7 +287,7 @@ export function BuilderDashboard({ go: e }) {
                 </div>
               );
             })}
-            {!c.length && (
+            {!(live ? portalGroups : c).length && (
               <EmptyState
                 icon="tag"
                 title="No live campaigns"
@@ -249,15 +300,23 @@ export function BuilderDashboard({ go: e }) {
           <Card>
             <SectionHead title="Interest by project" />
             <BarChart
-              data={projects.map((x) => ({
-                l: x.name.replace('Aurevia ', '').slice(0, 10),
-                v: groups
-                  .filter((p) => p.projectId === x.id)
-                  .reduce((p, N) => p + N.counts.interested, 0),
-              }))}
+              data={
+                live
+                  ? ((board && board.project_bars) || []).map((x) => ({
+                      l: x.name.slice(0, 10),
+                      v: x.interested,
+                    }))
+                  : projects.map((x) => ({
+                      l: x.name.replace('Aurevia ', '').slice(0, 10),
+                      v: groups
+                        .filter((p) => p.projectId === x.id)
+                        .reduce((p, N) => p + N.counts.interested, 0),
+                    }))
+              }
               h={150}
             />
           </Card>
+          {!live && (
           <Card>
             <SectionHead title="Activity" />
             {t.notifs.builder.slice(0, 5).map((x) => (
@@ -278,25 +337,90 @@ export function BuilderDashboard({ go: e }) {
               </div>
             ))}
           </Card>
+          )}
         </div>
       </div>
     </div>
   );
 }
+const PROFILE_DOCS = [
+  ['incorporation', 'Certificate of incorporation'],
+  ['rera', 'RERA promoter registration'],
+  ['gst', 'GST certificate'],
+  ['signatory', 'Authorised signatory ID'],
+];
+const PROFILE_WAIT_MS = 45000;
+const shownDocStatus = (status) =>
+  status === 'Ready to submit' || status === 'Pending' ? 'Uploaded' : status;
+const heldAfterRejection = (companyStatus, docStatus) =>
+  companyStatus === 'Rejected' && (docStatus === 'Submitted' || docStatus === 'Approved');
+const within = (work) =>
+  new Promise((resolve, reject) => {
+    let settled = false,
+      timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        reject(new Error('That request took too long. Try again.'));
+      }, PROFILE_WAIT_MS);
+    Promise.resolve()
+      .then(work)
+      .then((value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(value);
+      })
+      .catch((error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(error);
+      });
+  });
+const profileForm = (row) => ({
+  name: (row && row.name) || '',
+  contact: (row && row.contact) || '',
+  email: (row && row.email) || '',
+  phone: (row && row.phone) || '',
+  address: (row && row.address) || '',
+  website: (row && row.website) || '',
+  reg: (row && row.cin) || '',
+  rera: (row && row.rera) || '',
+  gst: (row && row.gst) || '',
+});
 export function BuilderVerificationPage({ go: e }) {
-  let { a: t } = useApp(),
+  let { a: t, toast } = useApp(),
     { me } = useBuilderData(),
-    [r, a] = useState({
-      name: me.name,
-      contact: me.contact,
-      email: me.email,
-      phone: me.phone,
-      address: me.address || 'Plot 12, Hitech City Road, Hyderabad 500081',
-      website: me.website,
-      reg: me.reg,
-      rera: me.rera,
-      gst: me.gst,
-    }),
+    live = !!(me && me.fromApi),
+    [profile, setProfile] = useState(null),
+    [busy, setBusy] = useState(false),
+    [sending, setSending] = useState(false),
+    saving = useRef(false),
+    [r, a] = useState(
+      live
+        ? {
+            name: '',
+            contact: '',
+            email: me.email || '',
+            phone: me.phone || '',
+            address: '',
+            website: '',
+            reg: '',
+            rera: '',
+            gst: '',
+          }
+        : {
+            name: me.name,
+            contact: me.contact,
+            email: me.email,
+            phone: me.phone,
+            address: me.address || 'Plot 12, Hitech City Road, Hyderabad 500081',
+            website: me.website,
+            reg: me.reg,
+            rera: me.rera,
+            gst: me.gst,
+          },
+    ),
     [i, s] = useState(
       me.docs || [
         {
@@ -324,9 +448,8 @@ export function BuilderVerificationPage({ go: e }) {
     [o, l] = useState(null),
     [m, h] = useState(''),
     c = ['Not submitted', 'Submitted', 'Under review', 'Approved'],
-    w = ['Rejected', 'Additional information required'].includes(me.verification)
-      ? 2
-      : c.indexOf(me.verification),
+    status = live ? (profile ? profile.verification : 'Not submitted') : me.verification,
+    w = ['Rejected', 'Additional information required'].includes(status) ? 2 : c.indexOf(status),
     C = (p, N) =>
       s((f) =>
         f.map((v, g) =>
@@ -340,7 +463,8 @@ export function BuilderVerificationPage({ go: e }) {
         ),
       ),
     x = () => {
-      if (i.some((p) => !p.f && p.st !== 'Approved')) {
+      let rows = live ? storedDocs : i;
+      if (rows.some((p) => !p.f && p.st !== 'Approved')) {
         h('Upload all required documents before submitting.');
         return;
       }
@@ -348,24 +472,99 @@ export function BuilderVerificationPage({ go: e }) {
         h('Enter your business registration number.');
         return;
       }
-      (h(''),
-        t.updateBuilder(me.id, {
-          ...r,
-        }),
+      if (!live) {
+        h('');
+        t.updateBuilder(me.id, { ...r });
         t.submitVerification(
           me.id,
-          i.map((p) => ({
-            ...p,
-            st: 'Submitted',
-          })),
-        ),
-        s(
-          i.map((p) => ({
-            ...p,
-            st: 'Submitted',
-          })),
-        ));
+          i.map((p) => ({ ...p, st: 'Submitted' })),
+        );
+        s(i.map((p) => ({ ...p, st: 'Submitted' })));
+        return;
+      }
+      if (saving.current) {
+        h('Wait until the current save finishes.');
+        return;
+      }
+      if (!r.name.trim() || !r.contact.trim() || !r.email.trim() || !r.phone.trim() || !r.address.trim()) {
+        h('Fill the required profile fields.');
+        return;
+      }
+      saving.current = true;
+      setBusy(true);
+      setSending(true);
+      h('');
+      within(() =>
+        updateBuilderProfile({
+          name: r.name.trim(),
+          contact: r.contact.trim(),
+          email: r.email.trim(),
+          phone: r.phone.trim(),
+          address: r.address.trim(),
+          website: (r.website || '').trim(),
+          cin: (r.reg || '').trim(),
+          rera: (r.rera || '').trim(),
+          gst: (r.gst || '').trim(),
+        }).then(() => submitBuilderVerification()),
+      )
+        .then((data) => {
+          setProfile(data);
+          a(profileForm(data));
+        })
+        .catch((err) => {
+          h((err && err.message) || 'Could not submit the documents');
+        })
+        .finally(() => {
+          saving.current = false;
+          setBusy(false);
+          setSending(false);
+        });
+    },
+    storedDocs = PROFILE_DOCS.map(([kind, n]) => {
+      let row = ((profile && profile.documents) || []).find((item) => item.kind === kind);
+      return { kind, n, f: row ? row.name : null, st: row ? row.status : 'Not submitted' };
+    }),
+    runUpload = (nextDocs, request) => {
+      if (saving.current) return;
+      let previous = profile;
+      saving.current = true;
+      setBusy(true);
+      setProfile({ ...(profile || {}), documents: nextDocs });
+      within(request)
+        .then((data) => {
+          setProfile(data);
+        })
+        .catch((err) => {
+          setProfile(previous);
+          h((err && err.message) || 'Could not store the file');
+        })
+        .finally(() => {
+          saving.current = false;
+          setBusy(false);
+        });
     };
+  useEffect(() => {
+    if (!live) return undefined;
+    let current = true;
+    getBuilderProfile()
+      .then((data) => {
+        if (!current) return;
+        setProfile(data);
+        a(
+          profileForm({
+            ...data,
+            email: data.saved ? data.email : me.email || '',
+            phone: data.saved ? data.phone : me.phone || '',
+          }),
+        );
+      })
+      .catch(() => {
+        if (current) setProfile({ verification: 'Not submitted', documents: [], logo: false, saved: false });
+      });
+    return () => {
+      current = false;
+    };
+  }, [live]);
   return (
     <div className="page">
       <PageHead
@@ -385,23 +584,28 @@ export function BuilderVerificationPage({ go: e }) {
         <div className="row between wrap gap12">
           <div>
             <span className="eyebrow">Verification status</span>
-            <h3>{me.name}</h3>
+            <h3>{live ? r.name || me.company || me.name : me.name}</h3>
           </div>
-          <Badge>{me.verification}</Badge>
+          <Badge>{status}</Badge>
         </div>
-        <Steps steps={c} current={me.verification === 'Approved' ? 4 : w} />
-        {me.verification === 'Additional information required' && (
+        <Steps steps={c} current={status === 'Approved' ? 4 : w} />
+        {status === 'Additional information required' && (
           <Notice tone="warn">
             The admin team requested an updated RERA certificate. Re-upload and resubmit.
           </Notice>
         )}
-        {me.verification === 'Rejected' && (
-          <Notice tone="err">Verification was rejected. Contact support for details.</Notice>
+        {status === 'Rejected' && (
+          <Notice tone="err">
+            <b>Verification was rejected.</b>
+            {profile && profile.rejection_reason ? ` ${profile.rejection_reason}` : ''}
+            {' Update the documents and submit them again.'}
+          </Notice>
         )}
-        {me.verification === 'Submitted' && (
+        {status === 'Submitted' && (
           <Notice tone="info">
-            Submitted. An administrator will review within 2 business days (sign in as Admin to
-            approve in this prototype).
+            {live
+              ? 'Submitted. An administrator will review the documents.'
+              : 'Submitted. An administrator will review within 2 business days (sign in as Admin to approve in this prototype).'}
           </Notice>
         )}
         <div className="legend-row xs muted">
@@ -522,20 +726,63 @@ export function BuilderVerificationPage({ go: e }) {
             />
           </div>
           <div className="row end mt16">
-            <Button v="outline" onClick={() => t.updateBuilder(me.id, r)}>
+            <Button
+              v="outline"
+              disabled={busy}
+              onClick={() => {
+                if (!live) {
+                  t.updateBuilder(me.id, r);
+                  return;
+                }
+                if (saving.current) return;
+                if (!r.name.trim() || !r.contact.trim() || !r.email.trim() || !r.phone.trim() || !r.address.trim()) {
+                  h('Fill the required profile fields.');
+                  return;
+                }
+                saving.current = true;
+                setBusy(true);
+                h('');
+                within(() =>
+                  updateBuilderProfile({
+                    name: r.name.trim(),
+                    contact: r.contact.trim(),
+                    email: r.email.trim(),
+                    phone: r.phone.trim(),
+                    address: r.address.trim(),
+                    website: (r.website || '').trim(),
+                    cin: (r.reg || '').trim(),
+                    rera: (r.rera || '').trim(),
+                    gst: (r.gst || '').trim(),
+                  }),
+                )
+                  .then((data) => {
+                    setProfile(data);
+                    a(profileForm(data));
+                    toast('Company profile saved');
+                  })
+                  .catch((err) => {
+                    h((err && err.message) || 'Could not save the profile');
+                  })
+                  .finally(() => {
+                    saving.current = false;
+                    setBusy(false);
+                  });
+              }}
+            >
               Save profile
             </Button>
           </div>
         </Card>
-        <div className="stack16">
-          <Card>
-            <h3>Company logo</h3>
+        <Card>
+          <h3>Company logo</h3>
             <label className="dropzone mt12">
-              {o ? (
+              {!live && o ? (
                 <img src={o} alt="Logo preview" className="logo-prev" />
+              ) : live && profile && profile.logo ? (
+                <img src={builderLogoSrc} alt="Company logo" className="logo-prev" />
               ) : (
                 <>
-                  <Avatar name={r.name} size={56} tone={me.logoTone} />
+                  <Avatar name={r.name || me.name} size={56} tone={me.logoTone} />
                   <span className="small">Click to upload logo (PNG/SVG)</span>
                 </>
               )}
@@ -543,31 +790,74 @@ export function BuilderVerificationPage({ go: e }) {
                 type="file"
                 accept="image/*"
                 hidden={true}
+                disabled={busy}
                 onChange={(p) => {
-                  let N = p.target.files[0];
-                  if (N) {
+                  let N = p.target.files && p.target.files[0];
+                  p.target.value = '';
+                  if (!N) return;
+                  if (!live) {
                     let f = new FileReader();
-                    ((f.onload = () => l(f.result)), f.readAsDataURL(N));
+                    f.onload = () => l(f.result);
+                    f.readAsDataURL(N);
+                    return;
                   }
+                  if (saving.current) return;
+                  saving.current = true;
+                  setBusy(true);
+                  h('');
+                  within(() => uploadBuilderLogo(N))
+                    .then((data) => setProfile(data))
+                    .catch((err) => h((err && err.message) || 'Could not store the logo'))
+                    .finally(() => {
+                      saving.current = false;
+                      setBusy(false);
+                    });
                 }}
               />
             </label>
-          </Card>
-          <Card>
-            <h3>Supporting documents</h3>
+        </Card>
+      </div>
+      <Card className="mt16">
+        <h3>Supporting documents</h3>
             <div className="stack8 mt12">
-              {i.map((p, N) => (
+              {(live ? storedDocs : i).map((p, N) => (
                 <div key={p.n} className="doc-up">
                   <Icon n="file" s={18} />
                   <div className="flex1">
                     <b className="small">{p.n}</b>
-                    <div className="xs muted">{p.f || 'PDF or image, max 10 MB'}</div>
+                    <div className="xs muted doc-file" title={p.f || undefined}>
+                      {p.f || 'PDF or image, max 10 MB'}
+                    </div>
                   </div>
-                  <Badge>{p.st === 'Ready to submit' ? 'Pending' : p.st}</Badge>
-                  {p.st !== 'Approved' && p.st !== 'Submitted' && (
+                  <Badge>
+                    {heldAfterRejection(status, p.st) ? 'Rejected' : shownDocStatus(p.st)}
+                  </Badge>
+                  {(heldAfterRejection(status, p.st) ||
+                    (p.st !== 'Approved' && p.st !== 'Submitted')) && (
                     <label className="btn btn-outline btn-sm">
                       Upload
-                      <input type="file" hidden={true} onChange={(f) => C(N, f.target.files[0])} />
+                      <input
+                        type="file"
+                        hidden={true}
+                        disabled={busy}
+                        onChange={(f) => {
+                          let file = f.target.files && f.target.files[0];
+                          f.target.value = '';
+                          if (!file) return;
+                          if (!live) {
+                            C(N, file);
+                            return;
+                          }
+                          runUpload(
+                            storedDocs.map((row) =>
+                              row.kind === p.kind
+                                ? { kind: row.kind, name: file.name, status: 'Pending' }
+                                : { kind: row.kind, name: row.f, status: row.st },
+                            ),
+                            () => uploadBuilderDocument(p.kind, file),
+                          );
+                        }}
+                      />
                     </label>
                   )}
                 </div>
@@ -579,28 +869,106 @@ export function BuilderVerificationPage({ go: e }) {
                 {m}
               </div>
             )}
-            {!['Approved', 'Submitted', 'Under review'].includes(me.verification) && (
-              <Button block={true} className="mt16" onClick={x}>
-                Submit for verification
+            {!['Approved', 'Submitted', 'Under review'].includes(status) && (
+              <Button block={true} className="mt16" disabled={sending} onClick={x}>
+                {sending ? 'Submitting…' : 'Submit for verification'}
               </Button>
             )}
-          </Card>
-        </div>
-      </div>
+      </Card>
     </div>
   );
 }
+const asProject = (row) => ({
+  id: row.id,
+  name: row.name,
+  category: row.category,
+  kind: row.kind,
+  city: row.city,
+  locality: row.locality,
+  construction: row.construction,
+  possession: row.possession,
+  status: row.status,
+  rera: row.rera,
+  desc: row.description,
+  address: row.address,
+  totalUnits: row.total_units,
+  availableUnits: row.available_units,
+  seed: row.art_seed,
+  amenities: row.amenities || [],
+  listings: row.listings,
+  groupCount: row.groups,
+  fromStore: true,
+});
+const rememberProjects = (actions, state, rows) => {
+  let home = state.guestHome || { properties: {}, groups: {}, projects: {}, builders: {} };
+  let projects = { ...(home.projects || {}) };
+  rows.forEach((row) => {
+    projects[row.id] = row;
+  });
+  actions.adoptGuestHome({ ...home, projects });
+};
 export function BuilderProjectsPage({ go: e, params }) {
-  let { s, a: r } = useApp(),
+  let { s, a: r, toast } = useApp(),
     { me: a, projects, props, groups } = useBuilderData(),
     l = useIsMobile(),
-    [m, h] = useState(!!(params != null && params.create));
+    live = !!(a && a.fromApi),
+    [m, h] = useState(false),
+    [askVerify, setAskVerify] = useState(false),
+    [verify, setVerify] = useState(live ? null : a.verification),
+    [stored, setStored] = useState(null),
+    opened = useRef(false),
+    status = live ? verify : a.verification,
+    openNew = () => {
+      if (live && status == null) return;
+      if (!projectAllowed(status)) {
+        setAskVerify(true);
+        return;
+      }
+      h(true);
+    },
+    sendVerification = () => {
+      setAskVerify(false);
+      e('b-verify');
+    };
+  useEffect(() => {
+    if (!live) return undefined;
+    let current = true;
+    getBuilderProjects()
+      .then((data) => {
+        if (!current) return;
+        let rows = (data.projects || []).map(asProject);
+        setStored(rows);
+        setVerify(data.verification || 'Not submitted');
+        rememberProjects(r, s, rows);
+      })
+      .catch(() => {
+        if (current) {
+          setStored([]);
+          setVerify('Not submitted');
+        }
+      });
+    return () => {
+      current = false;
+    };
+  }, [live]);
+  useEffect(() => {
+    if (opened.current || !(params && params.create)) return;
+    if (live && verify == null) return;
+    opened.current = true;
+    if (projectAllowed(live ? verify : a.verification)) h(true);
+    else setAskVerify(true);
+  }, [live, verify, params]);
+  let shown = live ? stored || [] : projects;
   return (
     <div className="page">
       <PageHead
         go={e}
         title="Projects"
-        sub={`${projects.length} projects \xB7 ${props.length} listings`}
+        sub={
+          live
+            ? `${shown.length} projects \xB7 ${shown.reduce((sum, row) => sum + row.listings, 0)} listings`
+            : `${projects.length} projects \xB7 ${props.length} listings`
+        }
         crumbs={[
           {
             label: 'Builder portal',
@@ -611,14 +979,14 @@ export function BuilderProjectsPage({ go: e, params }) {
           },
         ]}
         actions={
-          <Button icon="plus" onClick={() => h(true)}>
+          <Button icon="plus" disabled={live && status == null} onClick={openNew}>
             New project
           </Button>
         }
       />
-      <VerificationBanner me={a} go={e} />
+      <VerificationBanner me={{ ...a, verification: status || '' }} go={e} />
       <div className={l ? 'stack16' : 'grid3'}>
-        {projects.map((c) => (
+        {shown.map((c) => (
           <Card
             key={c.id}
             pad={false}
@@ -649,9 +1017,9 @@ export function BuilderProjectsPage({ go: e, params }) {
                   {' units available'}
                 </span>
                 <span className="muted">
-                  {props.filter((w) => w.projectId === c.id).length}
+                  {c.fromStore ? c.listings : props.filter((w) => w.projectId === c.id).length}
                   {' listings \xB7 '}
-                  {groups.filter((w) => w.projectId === c.id).length}
+                  {c.fromStore ? c.groupCount : groups.filter((w) => w.projectId === c.id).length}
                   {' groups'}
                 </span>
               </div>
@@ -664,15 +1032,47 @@ export function BuilderProjectsPage({ go: e, params }) {
             </div>
           </Card>
         ))}
-        {!projects.length && (
+        {!shown.length && (
           <EmptyState
             icon="building"
             title="No projects yet"
             sub="Create your first project to start listing."
-            action={<Button onClick={() => h(true)}>Create project</Button>}
+            action={
+              <Button disabled={live && status == null} onClick={openNew}>
+                Create project
+              </Button>
+            }
           />
         )}
       </div>
+      <Modal
+        open={askVerify}
+        onClose={() => setAskVerify(false)}
+        title={waitingForApproval(status) ? 'Pending approval' : 'Verification required'}
+        footer={
+          waitingForApproval(status) ? (
+            <Button v="ghost" onClick={() => setAskVerify(false)}>
+              Close
+            </Button>
+          ) : (
+            <>
+              <Button v="ghost" onClick={() => setAskVerify(false)}>
+                Close
+              </Button>
+              <Button onClick={sendVerification}>Send verification</Button>
+            </>
+          )
+        }
+      >
+        <p>{verifyPrompt(status)}</p>
+        {!waitingForApproval(status) && (
+          <p className="mt12">
+            <a className="link" onClick={sendVerification}>
+              Open the company profile to send verification
+            </a>
+          </p>
+        )}
+      </Modal>
       <NewProjectModal
         open={m}
         onClose={() => h(false)}
@@ -681,13 +1081,63 @@ export function BuilderProjectsPage({ go: e, params }) {
             id: c,
           })
         }
+        onSave={async (form, key) => {
+          let temp = {
+            id: `new-${key}`,
+            name: form.name,
+            category: form.category,
+            kind: categoryKind(form.category),
+            city: form.city,
+            locality: form.locality,
+            construction: form.construction,
+            possession: form.possession,
+            status: 'Pending approval',
+            rera: form.rera,
+            desc: form.desc,
+            address: form.address,
+            totalUnits: +form.totalUnits,
+            availableUnits: +form.totalUnits,
+            seed: 1,
+            amenities: form.amenities,
+            listings: 0,
+            groupCount: 0,
+            fromStore: true,
+          };
+          setStored((prev) => [temp, ...(prev || [])]);
+          try {
+            let saved = await createBuilderProject({
+              name: form.name,
+              category: form.category,
+              description: form.desc,
+              city: form.city,
+              locality: form.locality,
+              address: form.address,
+              rera: form.rera,
+              total_units: +form.totalUnits,
+              possession: form.possession,
+              construction: form.construction,
+              amenities: form.amenities,
+              idempotency_key: key,
+            });
+            let rows = (saved.projects || []).map(asProject);
+            setStored(rows);
+            rememberProjects(r, s, rows);
+            return saved.id;
+          } catch (err) {
+            setStored((prev) => (prev || []).filter((row) => row.id !== temp.id));
+            toast((err && err.message) || 'Could not create the project', 'err');
+            throw err;
+          }
+        }}
         me={a}
       />
     </div>
   );
 }
-function NewProjectModal({ open: e, onClose: t, onDone, me }) {
+function NewProjectModal({ open: e, onClose: t, onDone, onSave, me }) {
   let { a } = useApp(),
+    [busy, setBusy] = useState(false),
+    [saveKey, setSaveKey] = useState(''),
     i = {
       name: '',
       desc: '',
@@ -711,7 +1161,15 @@ function NewProjectModal({ open: e, onClose: t, onDone, me }) {
     });
   return (
     useEffect(() => {
-      e && (o(i), m({}));
+      if (!e) return;
+      o(i);
+      m({});
+      setBusy(false);
+      setSaveKey(
+        typeof crypto !== 'undefined' && crypto.randomUUID
+          ? crypto.randomUUID().replace(/-/g, '').slice(0, 24)
+          : `proj${Date.now()}`,
+      );
     }, [e]),
     (
       <Modal
@@ -725,7 +1183,9 @@ function NewProjectModal({ open: e, onClose: t, onDone, me }) {
               Cancel
             </Button>
             <Button
-              onClick={() => {
+              disabled={busy}
+              onClick={async () => {
+                if (busy) return;
                 let C = {};
                 if (
                   (s.name.trim().length < 3 && (C.name = 'Enter a project name'),
@@ -735,6 +1195,17 @@ function NewProjectModal({ open: e, onClose: t, onDone, me }) {
                   Object.keys(C).length)
                 )
                   return;
+                if (me && me.fromApi) {
+                  setBusy(true);
+                  try {
+                    let created = await onSave(s, saveKey);
+                    t();
+                    onDone(created);
+                  } catch (err) {
+                    setBusy(false);
+                  }
+                  return;
+                }
                 let x = a.createProject(s);
                 (t(), onDone(x));
               }}
@@ -941,9 +1412,11 @@ export function BuilderProjectPage({ go: e, params }) {
         actions={
           <>
             <Badge>{a.status}</Badge>
-            <Button icon="plus" onClick={() => l(true)}>
-              Add property
-            </Button>
+            {!a.fromStore && (
+              <Button icon="plus" onClick={() => l(true)}>
+                Add property
+              </Button>
+            )}
           </>
         }
       />
@@ -1041,13 +1514,56 @@ export function BuilderProjectPage({ go: e, params }) {
     </div>
   );
 }
+const asListing = (row) => ({
+  id: row.id,
+  title: row.title,
+  category: row.category,
+  config: row.config,
+  price: row.price,
+  area: row.area,
+  inventory: row.inventory,
+  listingStatus: row.listing_status,
+  seed: row.art_seed,
+  kind: row.kind,
+  projectId: row.project_id,
+  projectName: row.project_name,
+  fromStore: true,
+});
 export function BuilderInventoryPage({ go: e }) {
-  let { sel } = useApp(),
-    { props, projects } = useBuilderData(),
+  let { sel, toast } = useApp(),
+    { me, props, projects } = useBuilderData(),
+    live = !!(me && me.fromApi),
     [a, i] = useState(false),
     [s, o] = useState(''),
     [l, m] = useState(''),
-    h = props.filter(
+    [stored, setStored] = useState(null),
+    [savedProjects, setSavedProjects] = useState([]);
+  useEffect(() => {
+    if (!live) return undefined;
+    let current = true;
+    Promise.all([getBuilderProperties(), getBuilderProjects()])
+      .then(([listings, owned]) => {
+        if (!current) return;
+        setStored((listings.properties || []).map(asListing));
+        setSavedProjects(
+          (owned.projects || []).map((row) => ({
+            id: row.id,
+            name: row.name,
+          })),
+        );
+      })
+      .catch(() => {
+        if (!current) return;
+        setStored([]);
+        setSavedProjects([]);
+      });
+    return () => {
+      current = false;
+    };
+  }, [live]);
+  let source = live ? stored || [] : props,
+    choices = live ? savedProjects : projects,
+    h = source.filter(
       (c) =>
         (!s || c.title.toLowerCase().includes(s.toLowerCase())) && (!l || c.listingStatus === l),
     );
@@ -1056,7 +1572,7 @@ export function BuilderInventoryPage({ go: e }) {
       <PageHead
         go={e}
         title="Property inventory"
-        sub={`${props.reduce((c, w) => c + w.inventory, 0)} units across ${props.length} listings`}
+        sub={`${source.reduce((c, w) => c + (+w.inventory || 0), 0)} units across ${source.length} listings`}
         crumbs={[
           {
             label: 'Builder portal',
@@ -1067,7 +1583,7 @@ export function BuilderInventoryPage({ go: e }) {
           },
         ]}
         actions={
-          <Button icon="plus" onClick={() => i(true)} disabled={!projects.length}>
+          <Button icon="plus" onClick={() => i(true)} disabled={!choices.length}>
             Add property
           </Button>
         }
@@ -1094,7 +1610,9 @@ export function BuilderInventoryPage({ go: e }) {
                   <PropertyImage p={c} className="tbl-img" />
                   <div>
                     <b className="small">{c.title}</b>
-                    <div className="xs muted">{sel.proj(c.projectId).name}</div>
+                    <div className="xs muted">
+                      {c.fromStore ? c.projectName : sel.proj(c.projectId).name}
+                    </div>
                   </div>
                 </div>
               ),
@@ -1125,21 +1643,67 @@ export function BuilderInventoryPage({ go: e }) {
             },
           ]}
           rows={h}
-          onRow={(c) =>
+          onRow={(c) => {
+            if (c.fromStore) return;
             e('b-pricing', {
               id: c.id,
-            })
-          }
+            });
+          }}
           empty="No listings match"
         />
       </Card>
-      <AddPropertyModal open={a} onClose={() => i(false)} />
+      <AddPropertyModal
+        open={a}
+        onClose={() => i(false)}
+        projects={choices}
+        live={live}
+        onSave={async (form, key) => {
+          let area = +form.area || 0;
+          let temp = {
+            id: `new-${key}`,
+            title: form.title,
+            category: form.category,
+            config: form.config,
+            price: +form.price,
+            area,
+            inventory: +form.inventory || 1,
+            listingStatus: 'Pending approval',
+            seed: 1,
+            kind: categoryKind(form.category),
+            projectId: form.projectId,
+            projectName: (choices.find((row) => row.id === form.projectId) || {}).name || '',
+            fromStore: true,
+          };
+          setStored((prev) => [temp, ...(prev || [])]);
+          try {
+            let saved = await createBuilderProperty({
+              project_id: form.projectId,
+              title: form.title,
+              category: form.category,
+              config: form.config,
+              price: +form.price,
+              area,
+              inventory: +form.inventory || 1,
+              idempotency_key: key,
+            });
+            setStored((saved.properties || []).map(asListing));
+            return saved.id;
+          } catch (err) {
+            setStored((prev) => (prev || []).filter((row) => row.id !== temp.id));
+            toast((err && err.message) || 'Could not add the listing', 'err');
+            throw err;
+          }
+        }}
+      />
     </div>
   );
 }
-function AddPropertyModal({ open: e, onClose: t, projectId }) {
+function AddPropertyModal({ open: e, onClose: t, projectId, projects: given, live, onSave }) {
   let { a } = useApp(),
-    { projects } = useBuilderData(),
+    { projects: sample } = useBuilderData(),
+    projects = given || sample,
+    [busy, setBusy] = useState(false),
+    [saveKey, setSaveKey] = useState(''),
     i = () => {
       var f;
       return {
@@ -1177,7 +1741,15 @@ function AddPropertyModal({ open: e, onClose: t, projectId }) {
     [s, o] = useState(i),
     [l, m] = useState({});
   useEffect(() => {
-    e && (o(i()), m({}));
+    if (!e) return;
+    o(i());
+    m({});
+    setBusy(false);
+    setSaveKey(
+      typeof crypto !== 'undefined' && crypto.randomUUID
+        ? crypto.randomUUID().replace(/-/g, '').slice(0, 24)
+        : `list${Date.now()}`,
+    );
   }, [e]);
   let h = categoryGroup(s.category),
     c = ['Residential plot', 'Agricultural land', 'Farm land', 'Commercial plot'].includes(
@@ -1204,7 +1776,9 @@ function AddPropertyModal({ open: e, onClose: t, projectId }) {
             Cancel
           </Button>
           <Button
-            onClick={() => {
+            disabled={busy}
+            onClick={async () => {
+              if (busy) return;
               let f = {};
               if (
                 (s.title.trim().length < 3 && (f.title = 'Enter a listing title'),
@@ -1217,6 +1791,27 @@ function AddPropertyModal({ open: e, onClose: t, projectId }) {
               let v =
                 s.config ||
                 (C || w ? `${s.beds} BHK` : c ? `${s.plotArea} sq ft` : `${s.area} sq ft`);
+              if (live) {
+                setBusy(true);
+                try {
+                  await onSave(
+                    {
+                      projectId: s.projectId,
+                      title: s.title,
+                      category: s.category,
+                      config: v.slice(0, 40),
+                      price: s.price,
+                      area: c ? +s.plotArea : +s.area,
+                      inventory: s.inventory,
+                    },
+                    saveKey,
+                  );
+                  t();
+                } catch (err) {
+                  setBusy(false);
+                }
+                return;
+              }
               (a.addProperty({
                 ...s,
                 config: v,
@@ -1569,6 +2164,7 @@ function MediaGrid({ pj }) {
         toast(`${l.length} file(s) added (stored only in this browser session)`));
     },
     o = a.filter((l) => l.type === n);
+  if (pj && pj.fromStore) return <EmptyState title="No files stored yet" />;
   return (
     <Card>
       <Tabs
@@ -1667,49 +2263,87 @@ export function BuilderMediaPage({ go: e }) {
     </div>
   );
 }
+const sampleUnits = [
+  { u: 'A-0604', adj: -15e4 },
+  { u: 'A-1203', adj: 0 },
+  { u: 'B-1502', adj: 2e5 },
+  { u: 'A-2101', adj: 45e4 },
+];
+const priceForm = (row) => {
+  if (row && row.fromStore) {
+    let saved = row.pricing;
+    return {
+      price: row.price,
+      parking: saved ? saved.parking : 3e5,
+      club: saved ? saved.club : 15e4,
+      reg: saved ? saved.reg : 7,
+      maint: saved ? saved.maint : 3.5,
+      other: saved ? saved.other : 5e4,
+      floorRise: saved ? saved.floor_rise : 50,
+      units: saved && saved.units ? saved.units.map((unit) => ({ u: unit.u, adj: unit.adj })) : [],
+    };
+  }
+  let charges = (row && row.chg) || {};
+  return {
+    price: row.price,
+    parking: charges.parking != null ? charges.parking : 3e5,
+    club: charges.club != null ? charges.club : 15e4,
+    reg: charges.reg != null ? charges.reg : 7,
+    maint: charges.maint != null ? charges.maint : 3.5,
+    other: charges.other != null ? charges.other : 5e4,
+    floorRise: charges.floorRise != null ? charges.floorRise : 50,
+    units: (row && row.units) || sampleUnits.map((unit) => ({ ...unit })),
+  };
+};
 export function BuilderPricingPage({ go: e, params }) {
   var c, w, C, x, p, N, f;
-  let { a, sel } = useApp(),
-    { props } = useBuilderData(),
+  let { a, sel, toast } = useApp(),
+    { me, props } = useBuilderData(),
+    live = !!(me && me.fromApi),
+    [stored, setStored] = useState(null),
+    [busy, setBusy] = useState(false),
+    [unitName, setUnitName] = useState(''),
+    [unitAdj, setUnitAdj] = useState(''),
+    [baseline, setBaseline] = useState(null),
     [i, s] = useState(
       (params == null ? void 0 : params.id) || ((c = props[0]) == null ? void 0 : c.id),
     ),
-    o = sel.prop(i),
+    listed = live ? (stored || []).find((row) => row.id === i) : sel.prop(i),
+    o = listed,
     [l, m] = useState({});
-  if (
-    (useEffect(() => {
-      var v, g, S, I, R, M, U, z, q, re, Re, D;
-      o &&
-        m({
-          price: o.price,
-          parking: (g = (v = o.chg) == null ? void 0 : v.parking) != null ? g : 3e5,
-          club: (I = (S = o.chg) == null ? void 0 : S.club) != null ? I : 15e4,
-          reg: (M = (R = o.chg) == null ? void 0 : R.reg) != null ? M : 7,
-          maint: (z = (U = o.chg) == null ? void 0 : U.maint) != null ? z : 3.5,
-          other: (re = (q = o.chg) == null ? void 0 : q.other) != null ? re : 5e4,
-          floorRise: (D = (Re = o.chg) == null ? void 0 : Re.floorRise) != null ? D : 50,
-          units: o.units || [
-            {
-              u: 'A-0604',
-              adj: -15e4,
-            },
-            {
-              u: 'A-1203',
-              adj: 0,
-            },
-            {
-              u: 'B-1502',
-              adj: 2e5,
-            },
-            {
-              u: 'A-2101',
-              adj: 45e4,
-            },
-          ],
-        });
-    }, [i]),
-    !o)
-  )
+  useEffect(() => {
+    if (!live) return undefined;
+    let current = true;
+    getBuilderProperties()
+      .then((data) => {
+        if (!current) return;
+        let rows = (data.properties || []).map((row) => ({
+          id: row.id,
+          title: row.title,
+          area: row.area,
+          price: row.price,
+          projectName: row.project_name,
+          pricing: row.pricing,
+          fromStore: true,
+        }));
+        setStored(rows);
+        s((currentId) => currentId || (rows[0] && rows[0].id) || '');
+      })
+      .catch(() => {
+        if (current) setStored([]);
+      });
+    return () => {
+      current = false;
+    };
+  }, [live]);
+  useEffect(() => {
+    if (!o) return;
+    let next = priceForm(o);
+    m(next);
+    setBaseline(next);
+  }, [i, live, stored]);
+  if (live && stored === null) return <div className="page" />;
+  if (!o)
     return (
       <div className="page">
         <EmptyState title="No properties to price" />
@@ -1732,11 +2366,11 @@ export function BuilderPricingPage({ go: e, params }) {
         ]}
         actions={
           <select className="input w-auto" value={i} onChange={(v) => s(v.target.value)}>
-            {props.map((v) => (
+            {(live ? stored || [] : props).map((v) => (
               <option key={v.id} value={v.id}>
                 {v.title}
                 {' \xB7 '}
-                {sel.proj(v.projectId).name}
+                {v.fromStore ? v.projectName : sel.proj(v.projectId).name}
               </option>
             ))}
           </select>
@@ -1783,7 +2417,25 @@ export function BuilderPricingPage({ go: e, params }) {
               cols={[
                 {
                   label: 'Unit',
-                  key: 'u',
+                  render: (v) => (
+                    <span className="row gap8">
+                      {v.u}
+                      {o.fromStore && (
+                        <Button
+                          v="ghost"
+                          size="sm"
+                          onClick={() =>
+                            m({
+                              ...l,
+                              units: (l.units || []).filter((unit) => unit.u !== v.u),
+                            })
+                          }
+                        >
+                          Remove
+                        </Button>
+                      )}
+                    </span>
+                  ),
                 },
                 {
                   label: 'Adjustment',
@@ -1815,6 +2467,48 @@ export function BuilderPricingPage({ go: e, params }) {
               ]}
               rows={l.units || []}
             />
+            {o.fromStore && (
+              <div className="row gap8 mt12">
+                <input
+                  className="input"
+                  placeholder="Unit"
+                  value={unitName}
+                  onChange={(v) => setUnitName(v.target.value)}
+                />
+                <input
+                  className="input"
+                  placeholder="Adjustment"
+                  value={unitAdj}
+                  onChange={(v) => setUnitAdj(v.target.value.replace(/[^\d-]/g, ''))}
+                />
+                <Button
+                  v="outline"
+                  onClick={() => {
+                    let name = unitName.trim();
+                    if (!name || name.length > 16) {
+                      toast('Enter a unit name', 'err');
+                      return;
+                    }
+                    if ((l.units || []).some((unit) => unit.u === name)) {
+                      toast('Each unit name can be used once', 'err');
+                      return;
+                    }
+                    if ((l.units || []).length >= 30) {
+                      toast('That is as many units as this listing can hold', 'err');
+                      return;
+                    }
+                    m({
+                      ...l,
+                      units: [...(l.units || []), { u: name, adj: +unitAdj || 0 }],
+                    });
+                    setUnitName('');
+                    setUnitAdj('');
+                  }}
+                >
+                  Add unit
+                </Button>
+              </div>
+            )}
           </Card>
           <Card>
             <h3>Additional charges</h3>
@@ -1916,7 +2610,43 @@ export function BuilderPricingPage({ go: e, params }) {
           <Button
             block={true}
             className="mt12"
-            onClick={() =>
+            disabled={busy}
+            onClick={() => {
+              if (o.fromStore) {
+                if (busy) return;
+                setBusy(true);
+                saveBuilderPricing(o.id, {
+                  price: Math.round(+l.price || 0),
+                  parking: Math.round(+l.parking || 0),
+                  club: Math.round(+l.club || 0),
+                  reg: +l.reg || 0,
+                  maint: +l.maint || 0,
+                  other: Math.round(+l.other || 0),
+                  floor_rise: Math.round(+l.floorRise || 0),
+                  units: (l.units || []).map((unit) => ({
+                    u: unit.u,
+                    adj: Math.round(+unit.adj || 0),
+                  })),
+                })
+                  .then((saved) => {
+                    setStored((rows) =>
+                      (rows || []).map((row) =>
+                        row.id === saved.id
+                          ? { ...row, price: saved.price, pricing: saved.pricing }
+                          : row,
+                      ),
+                    );
+                    setBaseline(priceForm({ ...o, price: saved.price, pricing: saved.pricing, fromStore: true }));
+                    setBusy(false);
+                    toast('Pricing saved');
+                  })
+                  .catch((err) => {
+                    if (baseline) m(baseline);
+                    setBusy(false);
+                    toast((err && err.message) || 'Could not save pricing', 'err');
+                  });
+                return;
+              }
               a.setPrice(o.id, {
                 price: +l.price,
                 chg: {
@@ -1928,8 +2658,8 @@ export function BuilderPricingPage({ go: e, params }) {
                   floorRise: l.floorRise,
                 },
                 units: l.units,
-              })
-            }
+              });
+            }}
           >
             Save pricing
           </Button>
@@ -1938,11 +2668,64 @@ export function BuilderPricingPage({ go: e, params }) {
     </div>
   );
 }
+const asManagedGroup = (row) => ({
+  id: row.id,
+  name: row.name,
+  type: row.type || 'Public',
+  projectName: row.project_name,
+  counts: {
+    interested: row.interested,
+    verified: row.verified,
+    accepted: 0,
+    bookingReq: 0,
+    confirmed: 0,
+  },
+  tiers: (row.tiers || []).map((tier) => ({
+    ...tier,
+    approved: !!tier.approved,
+  })),
+  expiry: row.expiry,
+  regular: row.regular_price,
+  status: row.status,
+  listingStatus: row.listing_status,
+  updates: row.updates || [],
+  fromStore: true,
+});
+const asOffer = (row) => ({
+  id: row.id,
+  name: row.name,
+  status: row.status,
+  tiers: row.tiers || [],
+  expiry: row.expiry,
+  maxBuyers: row.max_buyers,
+  counts: { verified: row.verified },
+  projectName: row.project_name,
+  config: row.config,
+  fromStore: true,
+});
 export function BuilderOffersPage({ go: e }) {
   let { sel } = useApp(),
-    { groups } = useBuilderData(),
+    { me, groups } = useBuilderData(),
+    live = !!(me && me.fromApi),
     r = useIsMobile(),
-    a = groups.filter((i) => i.creatorId === sel.me().id || i.type === 'Public');
+    [stored, setStored] = useState(null);
+  useEffect(() => {
+    if (!live) return undefined;
+    let current = true;
+    getBuilderOffers()
+      .then((data) => {
+        if (current) setStored((data.offers || []).map(asOffer));
+      })
+      .catch(() => {
+        if (current) setStored([]);
+      });
+    return () => {
+      current = false;
+    };
+  }, [live]);
+  let a = live
+    ? stored || []
+    : groups.filter((i) => i.creatorId === sel.me().id || i.type === 'Public');
   return (
     <div className="page">
       <PageHead
@@ -1965,6 +2748,9 @@ export function BuilderOffersPage({ go: e }) {
         }
       />
       <Card pad={false}>
+        {live && !stored ? null : live && !stored.length ? (
+          <EmptyState title="No group offers yet" />
+        ) : (
         <DataTable
           cols={[
             {
@@ -1973,9 +2759,9 @@ export function BuilderOffersPage({ go: e }) {
                 <div>
                   <b className="small">{i.name}</b>
                   <div className="xs muted">
-                    {sel.proj(i.projectId).name}
-                    {' \xB7 '}
-                    {sel.prop(i.propertyId).config}
+                    {i.fromStore
+                      ? `${i.projectName} \xB7 ${i.config}`
+                      : `${sel.proj(i.projectId).name} \xB7 ${sel.prop(i.propertyId).config}`}
                   </div>
                 </div>
               ),
@@ -2020,16 +2806,23 @@ export function BuilderOffersPage({ go: e }) {
             })
           }
         />
+        )}
       </Card>
     </div>
   );
 }
 export function BuilderOfferEditor({ go: e, params }) {
   var S;
-  let { s: n, a, sel } = useApp(),
+  let { s: n, a, sel, toast } = useApp(),
     { props, me } = useBuilderData(),
+    live = !!(me && me.fromApi),
     o = useIsMobile(),
-    l = (params == null ? void 0 : params.id) && sel.group(params.id),
+    [listed, setListed] = useState(null),
+    [offer, setOffer] = useState(null),
+    [ready, setReady] = useState(!live),
+    [busy, setBusy] = useState(false),
+    [saveKey, setSaveKey] = useState(''),
+    l = !live && (params == null ? void 0 : params.id) && sel.group(params.id),
     [m, h] = useState(() => {
       var I, R, M;
       return l
@@ -2067,8 +2860,71 @@ export function BuilderOfferEditor({ go: e, params }) {
             desc: '',
           };
     }),
-    c = sel.prop(m.propertyId);
+    c = live
+      ? (listed || []).find((row) => row.id === m.propertyId)
+      : sel.prop(m.propertyId);
+  if (live) l = offer;
   useEffect(() => {
+    if (!live) return undefined;
+    let current = true;
+    setSaveKey(
+      typeof crypto !== 'undefined' && crypto.randomUUID
+        ? crypto.randomUUID().replace(/-/g, '').slice(0, 24)
+        : `offer${Date.now()}`,
+    );
+    Promise.all([
+      getBuilderProperties(),
+      params != null && params.id ? getBuilderOffers() : Promise.resolve({ offers: [] }),
+    ])
+      .then(([listings, saved]) => {
+        if (!current) return;
+        let rows = (listings.properties || []).map((row) => ({
+          id: row.id,
+          title: row.title,
+          price: row.price,
+          inventory: row.inventory,
+          projectName: row.project_name,
+          listingStatus: row.listing_status,
+          fromStore: true,
+        }));
+        setListed(rows);
+        let found =
+          params != null && params.id
+            ? (saved.offers || []).find((item) => item.id === params.id) || null
+            : null;
+        setOffer(found);
+        if (found) {
+          h({
+            name: found.name,
+            propertyId: found.property_id,
+            eligible: found.eligible || 'All units of this type',
+            minBuyers: (found.tiers[0] && found.tiers[0].n) || 3,
+            maxBuyers: found.max_buyers || 25,
+            tiers: (found.tiers || []).map((tier) => ({ ...tier })),
+            mode: 'amount',
+            start: found.start || '2026-11-23',
+            expiry: found.expiry || '2027-02-28',
+            closing: found.closing || '2027-02-15',
+            conditions: found.conditions || '',
+            desc: found.description || '',
+          });
+        } else if (!(params != null && params.id) && rows.length) {
+          let first = rows.find((row) => row.listingStatus === 'Published') || rows[0];
+          h((prev) => ({ ...prev, propertyId: first.id }));
+        }
+        setReady(true);
+      })
+      .catch(() => {
+        if (!current) return;
+        setListed([]);
+        setReady(true);
+      });
+    return () => {
+      current = false;
+    };
+  }, [live]);
+  useEffect(() => {
+    if (params != null && params.id) return;
     !l &&
       c &&
       !m.tiers.length &&
@@ -2097,6 +2953,16 @@ export function BuilderOfferEditor({ go: e, params }) {
       }));
   }, [m.propertyId]);
   let [w, C] = useState('');
+  if (live && !ready) return <div className="page" />;
+  if (live && params != null && params.id && !offer)
+    return (
+      <div className="page">
+        <EmptyState
+          title="Offer not found"
+          action={<Button onClick={() => e('b-offers')}>Back</Button>}
+        />
+      </div>
+    );
   if (!c)
     return (
       <div className="page">
@@ -2146,6 +3012,41 @@ export function BuilderOfferEditor({ go: e, params }) {
     v = (I) => {
       let R = f();
       if ((C(R), R)) return;
+      if (live) {
+        if (busy) return;
+        if (I && c.listingStatus !== 'Published') {
+          toast('This listing is still pending approval', 'err');
+          return;
+        }
+        setBusy(true);
+        let body = {
+          name: m.name,
+          property_id: m.propertyId,
+          eligible: m.eligible,
+          max_buyers: +m.maxBuyers,
+          tiers: (m.tiers || []).map((tier) => ({
+            n: +tier.n,
+            price: Math.round(+tier.price),
+            benefit: tier.benefit || '',
+            approved: !!tier.approved,
+          })),
+          start: m.start,
+          expiry: m.expiry,
+          closing: m.closing,
+          conditions: m.conditions || '',
+          description: m.desc || '',
+          publish: !!I,
+          idempotency_key: saveKey,
+        };
+        let request = offer ? updateBuilderOffer(offer.id, body) : createBuilderOffer(body);
+        request
+          .then(() => e('b-offers'))
+          .catch((err) => {
+            setBusy(false);
+            toast((err && err.message) || 'Could not save the offer', 'err');
+          });
+        return;
+      }
       let M = {
         name: m.name,
         propertyId: m.propertyId,
@@ -2227,9 +3128,11 @@ export function BuilderOfferEditor({ go: e, params }) {
                     tiers: [],
                   })
                 }
-                options={props.map((I) => ({
+                options={(live ? listed || [] : props).map((I) => ({
                   value: I.id,
-                  label: `${sel.proj(I.projectId).name} \u2014 ${I.title}`,
+                  label: I.fromStore
+                    ? `${I.projectName} \u2014 ${I.title}`
+                    : `${sel.proj(I.projectId).name} \u2014 ${I.title}`,
                 }))}
               />
               <Select
@@ -2534,11 +3437,11 @@ export function BuilderOfferEditor({ go: e, params }) {
               </Notice>
             )}
             <div className="stack8 mt16">
-              <Button block={true} v="emerald" onClick={() => v(true)}>
+              <Button block={true} v="emerald" disabled={busy} onClick={() => v(true)}>
                 {l && l.status !== 'Draft' ? 'Save changes' : 'Publish offer'}
               </Button>
               {(!l || l.status === 'Draft') && (
-                <Button block={true} v="outline" onClick={() => v(false)}>
+                <Button block={true} v="outline" disabled={busy} onClick={() => v(false)}>
                   Save as draft
                 </Button>
               )}
@@ -2559,20 +3462,80 @@ export function BuilderOfferEditor({ go: e, params }) {
     </div>
   );
 }
+const asEnquiry = (row) => ({
+  id: row.id,
+  buyerName: row.buyer_name,
+  phone: row.phone || '',
+  propertyTitle: row.property_title,
+  msg: row.message,
+  status: row.status,
+  follow: row.follow || '',
+  date: row.date,
+  verified: !!row.verified,
+  fromStore: true,
+});
 export function BuilderInterestsPage({ go: e }) {
   var c, w, C;
-  let { s: t, a, sel } = useApp(),
+  let { s: t, a, sel, toast } = useApp(),
     { me } = useBuilderData(),
+    live = !!(me && me.fromApi),
+    [stored, setStored] = useState(null),
+    [busy, setBusy] = useState(false),
+    saving = useRef(false),
     [i, s] = useState(''),
     [o, l] = useState(null),
-    m = useIsMobile(),
-    h = t.enquiries.filter((x) => {
-      var p;
-      return (
-        ((p = sel.prop(x.propertyId)) == null ? void 0 : p.builderId) === me.id &&
-        (!i || x.status === i)
-      );
-    });
+    m = useIsMobile();
+  useEffect(() => {
+    if (!live) return undefined;
+    let current = true;
+    getBuilderEnquiries()
+      .then((data) => {
+        if (current) setStored((data.enquiries || []).map(asEnquiry));
+      })
+      .catch(() => {
+        if (current) setStored([]);
+      });
+    return () => {
+      current = false;
+    };
+  }, [live]);
+  let mine = (rows) =>
+      rows.filter((x) => {
+        var p;
+        return ((p = sel.prop(x.propertyId)) == null ? void 0 : p.builderId) === me.id;
+      }),
+    source = live ? stored || [] : mine(t.enquiries),
+    h = source.filter((x) => !i || x.status === i),
+    run = (next, request, failText) => {
+      if (saving.current || !stored) return;
+      let previous = stored,
+        open = o;
+      saving.current = true;
+      setBusy(true);
+      setStored(next);
+      if (open) {
+        let updated = next.find((row) => row.id === open.id);
+        if (updated) l(updated);
+      }
+      request()
+        .then((data) => {
+          let rows = (data.enquiries || []).map(asEnquiry);
+          setStored(rows);
+          if (open) {
+            let updated = rows.find((row) => row.id === open.id);
+            if (updated) l(updated);
+          }
+        })
+        .catch((err) => {
+          setStored(previous);
+          if (open) l(open);
+          toast((err && err.message) || failText, 'err');
+        })
+        .finally(() => {
+          saving.current = false;
+          setBusy(false);
+        });
+    };
   return (
     <div className="page">
       <PageHead
@@ -2593,31 +3556,32 @@ export function BuilderInterestsPage({ go: e }) {
         tabs={['', 'New', 'Contacted', 'Follow-up', 'Closed', 'Lost'].map((x) => ({
           value: x,
           label: x || 'All',
-          count: t.enquiries.filter((p) => {
-            var N;
-            return (
-              ((N = sel.prop(p.propertyId)) == null ? void 0 : N.builderId) === me.id &&
-              (!x || p.status === x)
-            );
-          }).length,
+          count: source.filter((p) => !x || p.status === x).length,
         }))}
         value={i}
         onChange={s}
       />
       <Card pad={false} className="mt16">
+        {live && !stored ? null : live && !source.length ? (
+          <EmptyState title="No enquiries yet" />
+        ) : live && !h.length ? (
+          <EmptyState title="No enquiries in this status." />
+        ) : (
         <DataTable
           cols={[
             {
               label: 'Buyer',
               render: (x) => {
                 var p, N;
+                let name = x.fromStore
+                  ? x.buyerName
+                  : (N = sel.buyer(x.buyerId)) == null
+                    ? void 0
+                    : N.name;
                 return (
                   <div className="row gap8">
-                    <Avatar
-                      name={((p = sel.buyer(x.buyerId)) == null ? void 0 : p.name) || 'Buyer'}
-                      size={30}
-                    />
-                    <b className="small">{(N = sel.buyer(x.buyerId)) == null ? void 0 : N.name}</b>
+                    <Avatar name={name || 'Buyer'} size={30} />
+                    <b className="small">{name}</b>
                   </div>
                 );
               },
@@ -2626,6 +3590,13 @@ export function BuilderInterestsPage({ go: e }) {
               label: 'Contact',
               render: (x) => {
                 var p;
+                if (x.fromStore) {
+                  return x.phone ? (
+                    <span className="xs">{x.phone}</span>
+                  ) : (
+                    <span className="xs muted">No phone on this account</span>
+                  );
+                }
                 return x.consent ? (
                   <span className="xs">
                     {(p = sel.buyer(x.buyerId)) == null ? void 0 : p.phone}
@@ -2640,13 +3611,17 @@ export function BuilderInterestsPage({ go: e }) {
             },
             {
               label: 'Property',
-              render: (x) => <span className="small">{sel.prop(x.propertyId).title}</span>,
+              render: (x) => (
+                <span className="small">
+                  {x.fromStore ? x.propertyTitle : sel.prop(x.propertyId).title}
+                </span>
+              ),
             },
             {
               label: 'Group',
               render: (x) => {
                 var p;
-                return x.groupId ? (
+                return !x.fromStore && x.groupId ? (
                   <span className="xs">{(p = sel.group(x.groupId)) == null ? void 0 : p.name}</span>
                 ) : (
                   '\u2014'
@@ -2668,11 +3643,19 @@ export function BuilderInterestsPage({ go: e }) {
                   className="input input-sm"
                   value={x.status}
                   onClick={(p) => p.stopPropagation()}
-                  onChange={(p) =>
-                    a.setEnquiry(x.id, {
-                      status: p.target.value,
-                    })
-                  }
+                  disabled={busy}
+                  onChange={(p) => {
+                    if (x.fromStore) {
+                      let status = p.target.value;
+                      run(
+                        stored.map((row) => (row.id === x.id ? { ...row, status } : row)),
+                        () => updateBuilderEnquiry(x.id, { status }),
+                        'Could not update the enquiry',
+                      );
+                      return;
+                    }
+                    a.setEnquiry(x.id, { status: p.target.value });
+                  }}
                 >
                   {['New', 'Contacted', 'Follow-up', 'Closed', 'Lost'].map((p) => (
                     <option key={p}>{p}</option>
@@ -2682,31 +3665,42 @@ export function BuilderInterestsPage({ go: e }) {
             },
             {
               label: 'Follow-up',
-              render: (x) => <span className="xs">{x.follow}</span>,
+              render: (x) => <span className="xs">{x.follow || '\u2014'}</span>,
             },
           ]}
           rows={h}
           onRow={l}
           mobileCard={(x) => {
             var p;
+            let name = x.fromStore
+              ? x.buyerName
+              : (p = sel.buyer(x.buyerId)) == null
+                ? void 0
+                : p.name;
             return (
               <>
                 <div className="row between">
-                  <b>{(p = sel.buyer(x.buyerId)) == null ? void 0 : p.name}</b>
+                  <b>{name}</b>
                   <Badge>{x.status}</Badge>
                 </div>
-                <div className="small muted">{sel.prop(x.propertyId).title}</div>
+                <div className="small muted">
+                  {x.fromStore ? x.propertyTitle : sel.prop(x.propertyId).title}
+                </div>
                 <div className="xs">“{x.msg}”</div>
               </>
             );
           }}
         />
+        )}
       </Card>
       <Modal
         open={!!o}
         onClose={() => l(null)}
         title="Enquiry"
-        sub={o && ((c = sel.buyer(o.buyerId)) == null ? void 0 : c.name)}
+        sub={
+          o &&
+          (o.fromStore ? o.buyerName : (c = sel.buyer(o.buyerId)) == null ? void 0 : c.name)
+        }
         footer={<Button onClick={() => l(null)}>Done</Button>}
       >
         {o && (
@@ -2716,38 +3710,70 @@ export function BuilderInterestsPage({ go: e }) {
               <div>
                 <span className="xs muted">Phone</span>
                 <b className="small">
-                  {o.consent
-                    ? (w = sel.buyer(o.buyerId)) == null
-                      ? void 0
-                      : w.phone
-                    : 'Hidden \u2014 buyer did not consent'}
+                  {o.fromStore
+                    ? o.phone || 'No phone on this account'
+                    : o.consent
+                      ? (w = sel.buyer(o.buyerId)) == null
+                        ? void 0
+                        : w.phone
+                      : 'Hidden \u2014 buyer did not consent'}
                 </b>
               </div>
               <div>
                 <span className="xs muted">Email</span>
                 <b className="small">
-                  {o.consent ? ((C = sel.buyer(o.buyerId)) == null ? void 0 : C.email) : 'Hidden'}
+                  {o.fromStore
+                    ? 'Hidden'
+                    : o.consent
+                      ? (C = sel.buyer(o.buyerId)) == null
+                        ? void 0
+                        : C.email
+                      : 'Hidden'}
                 </b>
               </div>
             </div>
             <Select
               label="Enquiry status"
-              value={t.enquiries.find((x) => x.id === o.id).status}
-              onChange={(x) =>
-                a.setEnquiry(o.id, {
-                  status: x.target.value,
-                })
-              }
+              value={o.status}
+              disabled={busy}
+              onChange={(x) => {
+                let status = x.target.value;
+                if (!o.fromStore) {
+                  a.setEnquiry(o.id, { status });
+                  return;
+                }
+                run(
+                  stored.map((row) => (row.id === o.id ? { ...row, status } : row)),
+                  () => updateBuilderEnquiry(o.id, { status }),
+                  'Could not update the enquiry',
+                );
+              }}
               options={['New', 'Contacted', 'Follow-up', 'Closed', 'Lost']}
             />
             <Input
               label="Follow-up note"
-              defaultValue={o.follow}
-              onBlur={(x) =>
-                a.setEnquiry(o.id, {
-                  follow: x.target.value,
-                })
+              value={o.fromStore ? o.follow : void 0}
+              defaultValue={o.fromStore ? void 0 : o.follow}
+              maxLength={240}
+              disabled={busy}
+              onChange={
+                o.fromStore
+                  ? (x) => l({ ...o, follow: x.target.value })
+                  : void 0
               }
+              onBlur={(x) => {
+                if (!o.fromStore) {
+                  a.setEnquiry(o.id, { follow: x.target.value });
+                  return;
+                }
+                let follow = x.target.value.trim();
+                if (follow === ((stored || []).find((row) => row.id === o.id) || {}).follow) return;
+                run(
+                  stored.map((row) => (row.id === o.id ? { ...row, follow } : row)),
+                  () => updateBuilderEnquiry(o.id, { follow }),
+                  'Could not update the enquiry',
+                );
+              }}
             />
           </div>
         )}
@@ -2757,18 +3783,75 @@ export function BuilderInterestsPage({ go: e }) {
 }
 export function BuilderGroupsPage({ go: e, params }) {
   var f, v;
-  let { s: n, a, sel } = useApp(),
-    { groups } = useBuilderData(),
+  let { s: n, a, sel, toast } = useApp(),
+    { groups, me } = useBuilderData(),
+    live = !!(me && me.fromApi),
     s = useIsMobile(),
+    [stored, setStored] = useState(null),
+    [requests, setRequests] = useState([]),
+    [busy, setBusy] = useState(false),
+    [note, setNote] = useState(''),
     [o, l] = useState(
       (params == null ? void 0 : params.focus) ||
-        ((f = groups.find(isGroupLive)) == null ? void 0 : f.id),
+        (live ? void 0 : (f = groups.find(isGroupLive)) == null ? void 0 : f.id),
     ),
     [m, h] = useState(''),
     [c, w] = useState(null),
     [C, x] = useState(null),
-    p = sel.group(o),
-    N = n.bookings.filter((g) => g.groupId === o);
+    saving = useRef(false);
+  useEffect(() => {
+    if (!live) return undefined;
+    let current = true;
+    getBuilderOffers()
+      .then((data) => {
+        if (current) setStored((data.offers || []).map(asManagedGroup));
+      })
+      .catch(() => {
+        if (current) setStored([]);
+      });
+    getBuilderBookings()
+      .then((data) => {
+        if (current) setRequests(data.bookings || []);
+      })
+      .catch(() => {
+        if (current) setRequests([]);
+      });
+    return () => {
+      current = false;
+    };
+  }, [live]);
+  useEffect(() => {
+    if (!live || !stored || !stored.length) return;
+    if (stored.some((g) => g.id === o)) return;
+    l(
+      params != null && params.focus && stored.some((g) => g.id === params.focus)
+        ? params.focus
+        : stored[0].id,
+    );
+  }, [live, stored, o, params]);
+  let rows = live ? stored || [] : groups,
+    p = live ? rows.find((g) => g.id === o) : sel.group(o),
+    N = live ? requests.filter((g) => g.group_id === o) : n.bookings.filter((g) => g.groupId === o),
+    run = (nextRows, request, failText, onFail) => {
+      if (saving.current || !stored) return;
+      let previous = stored;
+      saving.current = true;
+      setBusy(true);
+      setStored(nextRows);
+      request()
+        .then((data) => {
+          setStored((data.offers || []).map(asManagedGroup));
+        })
+        .catch((err) => {
+          setStored(previous);
+          if (onFail) onFail();
+          toast((err && err.message) || failText, 'err');
+        })
+        .finally(() => {
+          saving.current = false;
+          setBusy(false);
+        });
+    };
   return (
     <div className="page">
       <PageHead
@@ -2790,6 +3873,9 @@ export function BuilderGroupsPage({ go: e, params }) {
         }
       />
       <Card pad={false}>
+        {live && !stored ? null : live && !rows.length ? (
+          <EmptyState title="No groups yet" />
+        ) : (
         <DataTable
           cols={[
             {
@@ -2800,7 +3886,7 @@ export function BuilderGroupsPage({ go: e, params }) {
                   <div className="xs muted">
                     {g.type}
                     {' \xB7 '}
-                    {sel.proj(g.projectId).name}
+                    {g.fromStore ? g.projectName : sel.proj(g.projectId).name}
                   </div>
                 </div>
               ),
@@ -2853,8 +3939,11 @@ export function BuilderGroupsPage({ go: e, params }) {
               render: (g) => <Badge>{g.status}</Badge>,
             },
           ]}
-          rows={groups}
-          onRow={(g) => l(g.id)}
+          rows={rows}
+          onRow={(g) => {
+            l(g.id);
+            setNote('');
+          }}
           mobileCard={(g) => (
             <>
               <div className="row between gap8">
@@ -2872,6 +3961,7 @@ export function BuilderGroupsPage({ go: e, params }) {
             </>
           )}
         />
+        )}
       </Card>
       {p && (
         <Card className="mt16">
@@ -2884,7 +3974,7 @@ export function BuilderGroupsPage({ go: e, params }) {
               {['Minimum target reached', 'Offer pending builder confirmation'].includes(
                 p.status,
               ) && (
-                <Button v="emerald" icon="shieldok" onClick={() => w(p)}>
+                <Button v="emerald" icon="shieldok" disabled={busy} onClick={() => w(p)}>
                   {'Confirm Tier '}
                   {reachedTierIndex(p) + 1}
                   {' offer'}
@@ -2893,6 +3983,7 @@ export function BuilderGroupsPage({ go: e, params }) {
               <Button
                 v="outline"
                 icon="edit"
+                disabled={busy}
                 onClick={() =>
                   e('b-offer-edit', {
                     id: p.id,
@@ -2903,26 +3994,45 @@ export function BuilderGroupsPage({ go: e, params }) {
               </Button>
               <Button
                 v="ghost"
-                onClick={() =>
-                  e('group', {
-                    id: p.id,
-                  })
-                }
+                disabled={busy}
+                onClick={() => {
+                  if (p.fromStore && !(isGroupLive(p) && p.listingStatus === 'Published' && p.type === 'Public')) {
+                    setNote('Buyers cannot see this yet.');
+                    return;
+                  }
+                  setNote('');
+                  e('group', { id: p.id });
+                }}
               >
                 Buyer view
               </Button>
               {isGroupLive(p) && (
-                <Button v="ghost" className="text-red" onClick={() => x(p)}>
+                <Button v="ghost" className="text-red" disabled={busy} onClick={() => x(p)}>
                   Cancel group
                 </Button>
               )}
               {p.status === 'Booking in progress' && (
-                <Button v="outline" onClick={() => a.setGroupStatus(p.id, 'Completed')}>
+                <Button
+                  v="outline"
+                  disabled={busy}
+                  onClick={() => {
+                    if (!p.fromStore) {
+                      a.setGroupStatus(p.id, 'Completed');
+                      return;
+                    }
+                    run(
+                      stored.map((g) => (g.id === p.id ? { ...g, status: 'Completed' } : g)),
+                      () => setBuilderGroupStatus(p.id, 'Completed'),
+                      'Could not complete the group',
+                    );
+                  }}
+                >
                   Mark completed
                 </Button>
               )}
             </div>
           </div>
+          {note && <p className="xs muted mt8">{note}</p>}
           <GroupCounts c={p.counts} />
           <div className={s ? 'stack16' : 'grid2'}>
             <div>
@@ -2941,7 +4051,22 @@ export function BuilderGroupsPage({ go: e, params }) {
                     </span>
                     <Toggle
                       on={g.approved}
-                      onChange={() => a.approveTier(p.id, S)}
+                      onChange={() => {
+                        if (busy) return;
+                        if (!p.fromStore) {
+                          a.approveTier(p.id, S);
+                          return;
+                        }
+                        let next = !g.approved,
+                          tiers = p.tiers.map((tier, index) =>
+                            index === S ? { ...tier, approved: next } : tier,
+                          );
+                        run(
+                          stored.map((row) => (row.id === p.id ? { ...row, tiers } : row)),
+                          () => setBuilderGroupTier(p.id, S, next),
+                          'Could not update the tier',
+                        );
+                      }}
                       label={g.approved ? 'Approved' : 'Not approved'}
                     />
                   </div>
@@ -2954,7 +4079,22 @@ export function BuilderGroupsPage({ go: e, params }) {
                 <form
                   className="feed-post mt8"
                   onSubmit={(g) => {
-                    (g.preventDefault(), m.trim() && (a.builderPost(p.id, m), h('')));
+                    g.preventDefault();
+                    let text = m.trim();
+                    if (!text || busy) return;
+                    if (!p.fromStore) {
+                      a.builderPost(p.id, text);
+                      h('');
+                      return;
+                    }
+                    let updates = [...(p.updates || []), { text, at: '' }];
+                    h('');
+                    run(
+                      stored.map((row) => (row.id === p.id ? { ...row, updates } : row)),
+                      () => postBuilderGroupUpdate(p.id, text),
+                      'Could not post the update',
+                      () => h(text),
+                    );
                   }}
                 >
                   <input
@@ -2962,11 +4102,18 @@ export function BuilderGroupsPage({ go: e, params }) {
                     value={m}
                     onChange={(g) => h(g.target.value)}
                     placeholder="e.g. Group site visit on Saturday 10:30 AM"
+                    maxLength={240}
                   />
-                  <Button type="submit" icon="send" disabled={!m.trim()}>
+                  <Button type="submit" icon="send" disabled={!m.trim() || busy}>
                     Post
                   </Button>
                 </form>
+                {p.fromStore &&
+                  (p.updates || []).map((update, index) => (
+                    <p key={index} className="xs muted mt8">
+                      {update.text}
+                    </p>
+                  ))}
               </div>
               <div>
                 <b className="small">Booking requests ({N.length})</b>
@@ -2977,7 +4124,8 @@ export function BuilderGroupsPage({ go: e, params }) {
                       <div key={g.id} className="book-row">
                         <div className="flex1">
                           <b className="small">
-                            {(S = sel.buyer(g.buyerId)) == null ? void 0 : S.name}
+                            {g.buyer_name ||
+                              ((S = sel.buyer(g.buyerId)) == null ? void 0 : S.name)}
                             {' \xB7 '}
                             {g.unit}
                           </b>
@@ -2988,12 +4136,63 @@ export function BuilderGroupsPage({ go: e, params }) {
                           </div>
                         </div>
                         {g.step === 0 && (
-                          <Button size="sm" onClick={() => a.advanceBooking(g.id)}>
+                          <Button
+                            size="sm"
+                            onClick={() => {
+                              if (!live) {
+                                a.advanceBooking(g.id);
+                                return;
+                              }
+                              if (saving.current) return;
+                              saving.current = true;
+                              updateBuilderBooking(g.id, 'accept')
+                                .then((data) => {
+                                  setRequests((rows) =>
+                                    rows.map((row) =>
+                                      row.id === data.booking.id ? data.booking : row,
+                                    ),
+                                  );
+                                  toast('Booking updated');
+                                })
+                                .catch((error) => {
+                                  toast((error && error.message) || 'Could not update the booking', 'err');
+                                })
+                                .finally(() => {
+                                  saving.current = false;
+                                });
+                            }}
+                          >
                             Accept
                           </Button>
                         )}
                         {g.step === 3 && (
-                          <Button size="sm" v="emerald" onClick={() => a.advanceBooking(g.id)}>
+                          <Button
+                            size="sm"
+                            v="emerald"
+                            onClick={() => {
+                              if (!live) {
+                                a.advanceBooking(g.id);
+                                return;
+                              }
+                              if (saving.current) return;
+                              saving.current = true;
+                              updateBuilderBooking(g.id, 'confirm')
+                                .then((data) => {
+                                  setRequests((rows) =>
+                                    rows.map((row) =>
+                                      row.id === data.booking.id ? data.booking : row,
+                                    ),
+                                  );
+                                  toast('Booking updated');
+                                })
+                                .catch((error) => {
+                                  toast((error && error.message) || 'Could not update the booking', 'err');
+                                })
+                                .finally(() => {
+                                  saving.current = false;
+                                });
+                            }}
+                          >
                             Confirm booking
                           </Button>
                         )}
@@ -3015,34 +4214,114 @@ export function BuilderGroupsPage({ go: e, params }) {
         title="Confirm group offer?"
         body={
           c &&
-          `This confirms Tier ${reachedTierIndex(c) + 1} at ${formatINR(((v = c.tiers[reachedTierIndex(c)]) == null ? void 0 : v.price) || 0)} per unit for verified buyers who accept before ${formatDate(c.expiry)}. Members will be notified.`
+          `This confirms Tier ${reachedTierIndex(c) + 1} at ${formatINR(((v = c.tiers[reachedTierIndex(c)]) == null ? void 0 : v.price) || 0)} per unit for verified buyers who accept before ${formatDate(c.expiry)}.${c.fromStore ? '' : ' Members will be notified.'}`
         }
         confirmLabel="Confirm offer"
         tone="emerald"
-        onConfirm={() => a.confirmOffer(c.id)}
+        onConfirm={() => {
+          if (!c || busy) return;
+          if (!c.fromStore) {
+            a.confirmOffer(c.id);
+            return;
+          }
+          let reached = reachedTierIndex(c),
+            tiers = c.tiers.map((tier, index) =>
+              index <= reached ? { ...tier, approved: true } : tier,
+            );
+          run(
+            stored.map((g) => (g.id === c.id ? { ...g, status: 'Offer confirmed', tiers } : g)),
+            () => setBuilderGroupStatus(c.id, 'Offer confirmed'),
+            'Could not confirm the offer',
+          );
+        }}
       />
       <ConfirmDialog
         open={!!C}
         onClose={() => x(null)}
         title="Cancel this group?"
-        body="All members will be notified. No payments are involved. This cannot be undone."
+        body={
+          C && C.fromStore
+            ? 'No payments are involved. This cannot be undone.'
+            : 'All members will be notified. No payments are involved. This cannot be undone.'
+        }
         confirmLabel="Cancel group"
         tone="danger"
-        onConfirm={() => a.setGroupStatus(C.id, 'Cancelled')}
+        onConfirm={() => {
+          if (!C || busy) return;
+          if (!C.fromStore) {
+            a.setGroupStatus(C.id, 'Cancelled');
+            return;
+          }
+          run(
+            stored.map((g) => (g.id === C.id ? { ...g, status: 'Cancelled' } : g)),
+            () => setBuilderGroupStatus(C.id, 'Cancelled'),
+            'Could not cancel the group',
+          );
+        }}
       />
     </div>
   );
 }
+const asVisit = (row) => ({
+  id: String(row.id),
+  date: row.date,
+  slot: row.slot,
+  status: row.status,
+  note: row.note || '',
+  buyerName: row.buyer_name,
+  propertyTitle: row.property_title,
+  projectName: row.project_name,
+  fromStore: true,
+});
 export function BuilderVisitsPage({ go: e }) {
-  let { s: t, a, sel } = useApp(),
+  let { s: t, a, sel, toast } = useApp(),
     { me } = useBuilderData(),
+    live = !!(me && me.fromApi),
     i = useIsMobile(),
+    [stored, setStored] = useState(null),
+    [busy, setBusy] = useState(false),
+    saving = useRef(false),
     [s, o] = useState(10),
-    [l, m] = useState('2026-11-28'),
-    h = t.visits.filter((N) => {
-      var f;
-      return ((f = sel.prop(N.propertyId)) == null ? void 0 : f.builderId) === me.id;
-    }),
+    [l, m] = useState('2026-11-28');
+  useEffect(() => {
+    if (!live) return undefined;
+    let current = true;
+    getBuilderVisits()
+      .then((data) => {
+        if (current) setStored((data.visits || []).map(asVisit));
+      })
+      .catch(() => {
+        if (current) setStored([]);
+      });
+    return () => {
+      current = false;
+    };
+  }, [live]);
+  let h = live
+      ? stored || []
+      : t.visits.filter((N) => {
+          var f;
+          return ((f = sel.prop(N.propertyId)) == null ? void 0 : f.builderId) === me.id;
+        }),
+    run = (next, request, failText) => {
+      if (saving.current || !stored) return;
+      let previous = stored;
+      saving.current = true;
+      setBusy(true);
+      setStored(next);
+      request()
+        .then((data) => {
+          setStored((data.visits || []).map(asVisit));
+        })
+        .catch((err) => {
+          setStored(previous);
+          toast((err && err.message) || failText, 'err');
+        })
+        .finally(() => {
+          saving.current = false;
+          setBusy(false);
+        });
+    },
     c = new Date(2026, s, 1),
     w = new Date(2026, s + 1, 0).getDate(),
     C = (c.getDay() + 6) % 7,
@@ -3116,7 +4395,11 @@ export function BuilderVisitsPage({ go: e }) {
                           return (
                             <em key={S.id} className={'ev-' + S.status.toLowerCase()}>
                               {S.slot.replace(':00', '')}{' '}
-                              {(I = sel.buyer(S.buyerId)) == null ? void 0 : I.name.split(' ')[0]}
+                              {S.fromStore
+                                ? (S.buyerName || 'Buyer').split(' ')[0]
+                                : (I = sel.buyer(S.buyerId)) == null
+                                  ? void 0
+                                  : I.name.split(' ')[0]}
                             </em>
                           );
                         })}
@@ -3139,14 +4422,18 @@ export function BuilderVisitsPage({ go: e }) {
                     <b className="small">
                       {N.slot}
                       {' \xB7 '}
-                      {(f = sel.buyer(N.buyerId)) == null ? void 0 : f.name}
+                      {N.fromStore
+                        ? N.buyerName
+                        : (f = sel.buyer(N.buyerId)) == null
+                          ? void 0
+                          : f.name}
                     </b>
                     <Badge>{N.status}</Badge>
                   </div>
                   <div className="xs muted">
-                    {sel.prop(N.propertyId).title}
-                    {' \xB7 '}
-                    {sel.proj(sel.prop(N.propertyId).projectId).name}
+                    {N.fromStore
+                      ? `${N.propertyTitle} \xB7 ${N.projectName}`
+                      : `${sel.prop(N.propertyId).title} \xB7 ${sel.proj(sel.prop(N.propertyId).projectId).name}`}
                   </div>
                   {N.status !== 'Cancelled' && (
                     <div className="row gap8 mt8">
@@ -3154,10 +4441,19 @@ export function BuilderVisitsPage({ go: e }) {
                         <Button
                           size="sm"
                           v="emerald"
+                          disabled={busy}
                           onClick={() => {
-                            a.setVisit(N.id, {
-                              status: 'Confirmed',
-                            });
+                            if (!N.fromStore) {
+                              a.setVisit(N.id, { status: 'Confirmed' });
+                              return;
+                            }
+                            run(
+                              stored.map((row) =>
+                                row.id === N.id ? { ...row, status: 'Confirmed' } : row,
+                              ),
+                              () => updateBuilderVisit(N.id, 'Confirmed'),
+                              'Could not confirm the visit',
+                            );
                           }}
                         >
                           Confirm
@@ -3166,25 +4462,53 @@ export function BuilderVisitsPage({ go: e }) {
                       <Button
                         size="sm"
                         v="outline"
-                        onClick={() =>
-                          a.setVisit(N.id, {
-                            status: 'Rescheduled',
-                            date: '2026-11-30',
-                            slot: '11:30 AM',
-                            note: 'Moved by builder',
-                          })
-                        }
+                        disabled={busy}
+                        onClick={() => {
+                          if (!N.fromStore) {
+                            a.setVisit(N.id, {
+                              status: 'Rescheduled',
+                              date: '2026-11-30',
+                              slot: '11:30 AM',
+                              note: 'Moved by builder',
+                            });
+                            return;
+                          }
+                          run(
+                            stored.map((row) =>
+                              row.id === N.id
+                                ? {
+                                    ...row,
+                                    status: 'Rescheduled',
+                                    date: '2026-11-30',
+                                    slot: '11:30 AM',
+                                    note: 'Moved by builder',
+                                  }
+                                : row,
+                            ),
+                            () => updateBuilderVisit(N.id, 'Rescheduled'),
+                            'Could not move the visit',
+                          );
+                        }}
                       >
                         Propose 30 Nov
                       </Button>
                       <Button
                         size="sm"
                         v="ghost"
-                        onClick={() =>
-                          a.setVisit(N.id, {
-                            status: 'Cancelled',
-                          })
-                        }
+                        disabled={busy}
+                        onClick={() => {
+                          if (!N.fromStore) {
+                            a.setVisit(N.id, { status: 'Cancelled' });
+                            return;
+                          }
+                          run(
+                            stored.map((row) =>
+                              row.id === N.id ? { ...row, status: 'Cancelled' } : row,
+                            ),
+                            () => updateBuilderVisit(N.id, 'Cancelled'),
+                            'Could not decline the visit',
+                          );
+                        }}
                       >
                         Decline
                       </Button>
@@ -3214,7 +4538,11 @@ export function BuilderVisitsPage({ go: e }) {
                       <b>{+N.date.slice(8)}</b>
                     </span>
                     <span className="flex1">
-                      {(f = sel.buyer(N.buyerId)) == null ? void 0 : f.name}
+                      {N.fromStore
+                        ? N.buyerName
+                        : (f = sel.buyer(N.buyerId)) == null
+                          ? void 0
+                          : f.name}
                       {' \xB7 '}
                       {N.slot}
                     </span>
@@ -3249,7 +4577,25 @@ export function BuilderAnalyticsPage({ go: e }) {
         b: 0,
         c: 0,
       },
-    );
+    ),
+    api = !!me.fromApi,
+    [report, setReport] = useState(null);
+  useEffect(() => {
+    if (!api) return undefined;
+    let current = true;
+    getBuilderAnalytics(l)
+      .then((data) => {
+        if (current) setReport(data);
+      })
+      .catch(() => {
+        if (current) setReport(null);
+      });
+    return () => {
+      current = false;
+    };
+  }, [api, l]);
+  let interested = api ? (report ? report.interested : 0) : c.i,
+    verified = api ? (report ? report.verified : 0) : c.v;
   return (
     <div className="page">
       <PageHead
@@ -3277,34 +4623,50 @@ export function BuilderAnalyticsPage({ go: e }) {
       <div className="grid4 stats">
         <StatCard
           label="Property views"
-          value={Math.round(props.reduce((w, C) => w + C.views, 0) * h).toLocaleString('en-IN')}
+          value={
+            api
+              ? '\u2014'
+              : Math.round(props.reduce((w, C) => w + C.views, 0) * h).toLocaleString('en-IN')
+          }
           icon="eye"
-          trend={12}
+          trend={api ? undefined : 12}
         />
         <StatCard
           label="Buyer enquiries"
-          value={Math.round(
-            s.enquiries.filter((w) => {
-              var C;
-              return ((C = sel.prop(w.propertyId)) == null ? void 0 : C.builderId) === me.id;
-            }).length *
-              6 *
-              h,
-          )}
+          value={
+            api
+              ? '\u2014'
+              : Math.round(
+                  s.enquiries.filter((w) => {
+                    var C;
+                    return ((C = sel.prop(w.propertyId)) == null ? void 0 : C.builderId) === me.id;
+                  }).length *
+                    6 *
+                    h,
+                )
+          }
           icon="chat"
           tone="blue"
-          trend={8}
+          trend={api ? undefined : 8}
         />
         <StatCard
           label="Group conversion"
-          value={c.i ? Math.round((c.c / c.i) * 100) + '%' : '\u2014'}
+          value={
+            api
+              ? interested
+                ? Math.round((verified / interested) * 100) + '%'
+                : '\u2014'
+              : c.i
+                ? Math.round((c.c / c.i) * 100) + '%'
+                : '\u2014'
+          }
           icon="users"
           tone="emerald"
-          sub={'interested \u2192 confirmed'}
+          sub={api ? 'interested \u2192 verified' : 'interested \u2192 confirmed'}
         />
         <StatCard
           label="Active campaigns"
-          value={groups.filter(isGroupLive).length}
+          value={api ? (report ? report.active : 0) : groups.filter(isGroupLive).length}
           icon="tag"
           tone="gold"
         />
@@ -3312,86 +4674,94 @@ export function BuilderAnalyticsPage({ go: e }) {
       <div className={o ? 'stack16' : 'grid2'}>
         <Card>
           <SectionHead title="Property views by project" />
-          <BarChart
-            data={projects.map((w) => ({
-              l: w.name.split(' ').slice(-1)[0],
-              v: Math.round(
-                props.filter((C) => C.projectId === w.id).reduce((C, x) => C + x.views, 0) * h,
-              ),
-            }))}
-            fmt={(w) => w.toLocaleString('en-IN') + ' views'}
-          />
+          {api ? (
+            <p className="small muted">Property views are not stored yet.</p>
+          ) : (
+            <BarChart
+              data={projects.map((w) => ({
+                l: w.name.split(' ').slice(-1)[0],
+                v: Math.round(
+                  props.filter((C) => C.projectId === w.id).reduce((C, x) => C + x.views, 0) * h,
+                ),
+              }))}
+              fmt={(w) => w.toLocaleString('en-IN') + ' views'}
+            />
+          )}
         </Card>
         <Card>
-          <SectionHead title="Enquiries & site visits" />
-          <LineChart
-            labels={['W1', 'W2', 'W3', 'W4', 'W5', 'W6', 'W7', 'W8']}
-            series={[
-              {
-                name: 'Enquiries',
-                color: '#2E3426',
-                data: [12, 15, 14, 19, 22, 21, 27, 31].map((w) => Math.round(w * h)),
-              },
-              {
-                name: 'Site visits',
-                color: '#8F6E3E',
-                data: [4, 5, 6, 6, 8, 9, 10, 12].map((w) => Math.round(w * h)),
-              },
-            ]}
-          />
+          <SectionHead title={api ? 'Site visits' : 'Enquiries & site visits'} />
+          {api ? (
+            report && report.weeks.length ? (
+              <LineChart
+                labels={report.weeks.map((w) => w.label)}
+                series={[
+                  {
+                    name: 'Site visits',
+                    color: '#8F6E3E',
+                    data: report.weeks.map((w) => w.visits),
+                  },
+                ]}
+              />
+            ) : (
+              <p className="small muted">No site visits in this period.</p>
+            )
+          ) : (
+            <LineChart
+              labels={['W1', 'W2', 'W3', 'W4', 'W5', 'W6', 'W7', 'W8']}
+              series={[
+                {
+                  name: 'Enquiries',
+                  color: '#2E3426',
+                  data: [12, 15, 14, 19, 22, 21, 27, 31].map((w) => Math.round(w * h)),
+                },
+                {
+                  name: 'Site visits',
+                  color: '#8F6E3E',
+                  data: [4, 5, 6, 6, 8, 9, 10, 12].map((w) => Math.round(w * h)),
+                },
+              ]}
+            />
+          )}
         </Card>
         <Card>
           <SectionHead title="Group conversion funnel" sub="All campaigns, all time" />
           <Funnel
-            steps={[
-              {
-                l: 'Interested',
-                v: c.i,
-              },
-              {
-                l: 'Verified',
-                v: c.v,
-              },
-              {
-                l: 'Accepted offer',
-                v: c.a,
-              },
-              {
-                l: 'Booking requests',
-                v: c.b,
-              },
-              {
-                l: 'Confirmed',
-                v: c.c,
-              },
-            ]}
+            steps={
+              api
+                ? [
+                    { l: 'Interested', v: interested },
+                    { l: 'Verified', v: verified },
+                  ]
+                : [
+                    { l: 'Interested', v: c.i },
+                    { l: 'Verified', v: c.v },
+                    { l: 'Accepted offer', v: c.a },
+                    { l: 'Booking requests', v: c.b },
+                    { l: 'Confirmed', v: c.c },
+                  ]
+            }
           />
         </Card>
         <Card>
           <SectionHead title="Site visit & booking conversion" />
-          <Funnel
-            steps={[
-              {
-                l: 'Enquiries',
-                v: Math.round(160 * h),
-              },
-              {
-                l: 'Site visits',
-                v: Math.round(54 * h),
-              },
-              {
-                l: 'Booking requests',
-                v: Math.round(19 * h),
-              },
-              {
-                l: 'Bookings confirmed',
-                v: Math.round(11 * h),
-              },
-            ]}
-          />
+          {api ? (
+            <p className="small muted">Booking conversion is not stored yet.</p>
+          ) : (
+            <Funnel
+              steps={[
+                { l: 'Enquiries', v: Math.round(160 * h) },
+                { l: 'Site visits', v: Math.round(54 * h) },
+                { l: 'Booking requests', v: Math.round(19 * h) },
+                { l: 'Bookings confirmed', v: Math.round(11 * h) },
+              ]}
+            />
+          )}
         </Card>
         <Card>
           <SectionHead title="Buyer acquisition by source" />
+          {api ? (
+            <p className="small muted">Buyer sources are not stored yet.</p>
+          ) : (
           <BarChart
             data={[
               {
@@ -3421,6 +4791,7 @@ export function BuilderAnalyticsPage({ go: e }) {
             color="var(--emerald)"
             fmt={(w) => w + ' buyers'}
           />
+          )}
         </Card>
         <Card>
           <SectionHead title="Campaign performance" />
@@ -3435,23 +4806,30 @@ export function BuilderAnalyticsPage({ go: e }) {
                 render: (w) => w.counts.interested,
               },
               {
-                label: 'Confirmed',
-                render: (w) => w.counts.confirmed,
+                label: api ? 'Verified' : 'Confirmed',
+                render: (w) => (api ? w.counts.verified : w.counts.confirmed),
               },
               {
                 label: 'Conv.',
                 right: true,
-                render: (w) =>
-                  w.counts.interested
-                    ? Math.round((w.counts.confirmed / w.counts.interested) * 100) + '%'
-                    : '\u2014',
+                render: (w) => {
+                  let done = api ? w.counts.verified : w.counts.confirmed;
+                  return w.counts.interested ? Math.round((done / w.counts.interested) * 100) + '%' : '\u2014';
+                },
               },
             ]}
-            rows={groups.filter((w) => w.status !== 'Draft')}
+            rows={
+              api
+                ? (report ? report.campaigns : []).map((w) => ({
+                    name: w.name,
+                    counts: { interested: w.interested, verified: w.verified },
+                  }))
+                : groups.filter((w) => w.status !== 'Draft')
+            }
           />
         </Card>
       </div>
-      <p className="xs muted">Sample analytics generated from prototype data.</p>
+      {!api && <p className="xs muted">Sample analytics generated from prototype data.</p>}
     </div>
   );
 }
