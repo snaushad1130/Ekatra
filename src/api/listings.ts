@@ -15,6 +15,7 @@ export type ListingsPayload = {
   total: number;
   listings: ListingProperty[];
   localities: string[];
+  categories: string[];
   lookups: HomeLookups;
 };
 
@@ -66,6 +67,7 @@ type ListingsResponse = {
   total: number;
   listings: ListingRow[];
   localities: string[];
+  categories?: string[];
 };
 
 export type ListingQuery = {
@@ -174,6 +176,7 @@ const mapListings = (raw: ListingsResponse): ListingsPayload => {
     total: raw.total || 0,
     listings,
     localities: raw.localities || [],
+    categories: raw.categories || [],
     lookups,
   };
 };

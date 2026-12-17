@@ -14,3 +14,10 @@ SOURCE list_group_campaigns.sql
 SOURCE count_group_campaigns.sql
 SOURCE list_saved_cards.sql
 SOURCE list_dashboard_recommendations.sql
+SOURCE list_builder_groups.sql
+SOURCE list_builder_projects.sql
+SOURCE list_builder_properties.sql
+SOURCE list_builder_offers.sql
+SOURCE list_builder_enquiries.sql
+SOURCE list_builder_visits.sql
+SOURCE list_builder_notifications.sql

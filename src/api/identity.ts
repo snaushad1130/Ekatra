@@ -24,6 +24,7 @@ export type Account = {
   budgetMin: number | null;
   budgetMax: number | null;
   notifications: AccountNotifications;
+  photo: boolean;
 };
 
 export class ApiError extends Error {
@@ -52,6 +53,7 @@ type AccountResponse = {
   budget_min?: number | null;
   budget_max?: number | null;
   notifications: AccountNotifications;
+  photo?: boolean;
 };
 
 type GoogleCredential = { credential: string };
@@ -87,6 +89,7 @@ const mapAccount = (raw: AccountResponse): Account => ({
   budgetMin: raw.budget_min ?? null,
   budgetMax: raw.budget_max ?? null,
   notifications: raw.notifications,
+  photo: !!raw.photo,
 });
 
 export const toSession = (account: Account) => ({
@@ -97,6 +100,7 @@ export const toSession = (account: Account) => ({
   role: account.role,
   refId: `api-${account.id}`,
   phone: account.phone,
+  company: account.company,
   city: account.city,
   cities: account.cities,
   prefs: account.prefs,
@@ -104,6 +108,7 @@ export const toSession = (account: Account) => ({
   hasPassword: account.hasPassword,
   passwordChangedAt: account.passwordChangedAt,
   notifications: account.notifications,
+  photo: account.photo,
 });
 
 async function send(path: string, options: RequestInit = {}, allowAnonymous = false): Promise<Account | null> {
@@ -117,7 +122,7 @@ async function send(path: string, options: RequestInit = {}, allowAnonymous = fa
       credentials: 'include',
       headers: {
         Accept: 'application/json',
-        ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+        ...(options.body && !(options.body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}),
       },
     });
   } catch {
@@ -148,7 +153,7 @@ export const loginAccount = (email: string, password: string) =>
   sendAccount('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) });
 
 export const verifyMobileOtp = (body: {
-  purpose: 'register' | 'login';
+  purpose: 'register' | 'login' | 'change_phone';
   phone: string;
   code: string;
   role?: string;
@@ -172,6 +177,12 @@ export const signInWithGoogle = (credential: string, role: string) =>
 
 export const updateAccount = (patch: Record<string, unknown>) =>
   sendAccount('/account', { method: 'PATCH', body: JSON.stringify(patch) });
+
+export const uploadPhoto = (file: File) => {
+  const body = new FormData();
+  body.append('file', file);
+  return sendAccount('/account/photo', { method: 'POST', body });
+};
 
 export const changePassword = (currentPassword: string, newPassword: string) =>
   sendAccount('/account/password', {

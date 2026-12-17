@@ -176,6 +176,7 @@ const STATUS_TONES = {
   Resolved: 'emerald',
   Success: 'emerald',
   Accepted: 'emerald',
+  Uploaded: 'emerald',
   Pending: 'amber',
   'Pending approval': 'amber',
   'Under review': 'amber',
@@ -193,6 +194,7 @@ const STATUS_TONES = {
   Rescheduled: 'blue',
   Rejected: 'red',
   Suspended: 'red',
+  Deactivated: 'red',
   Flagged: 'red',
   Failed: 'red',
   Escalated: 'red',
@@ -803,7 +805,7 @@ export const Funnel = ({ steps }) => {
           </div>
           <b className="funnel-v">{n.v}</b>
           <span className="funnel-p muted">
-            {r ? Math.round((n.v / steps[r - 1].v) * 100) + '%' : ''}
+            {r ? (steps[r - 1].v ? Math.round((n.v / steps[r - 1].v) * 100) + '%' : '\u2014') : ''}
           </span>
         </div>
       ))}

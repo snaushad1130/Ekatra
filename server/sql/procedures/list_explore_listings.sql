@@ -71,6 +71,10 @@ BEGIN
   INNER JOIN builders AS b ON b.id = p.builder_id
   LEFT JOIN groups AS g ON g.id = p.group_id
   WHERE p.listing_status = 'Published'
+    AND EXISTS (
+      SELECT 1 FROM categories AS visible
+      WHERE visible.name = p.category AND visible.enabled = 1
+    )
     AND (
       q = ''
       OR p.title LIKE CONCAT('%', q, '%')

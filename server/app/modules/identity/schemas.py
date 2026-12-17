@@ -25,6 +25,10 @@ class RegisterIn(BaseModel):
         return value
 
 
+class BuyerStatusIn(BaseModel):
+    status: Literal["Active", "Deactivated"]
+
+
 class LoginIn(BaseModel):
     email: EmailStr
     password: str = Field(min_length=1, max_length=72)
@@ -36,7 +40,7 @@ class LoginIn(BaseModel):
 
 
 class OtpIn(BaseModel):
-    purpose: Literal["register", "login"]
+    purpose: Literal["register", "login", "change_phone"]
     phone: str = Field(min_length=8, max_length=32)
     code: str = Field(min_length=4, max_length=12)
     role: Literal["buyer", "builder"] = "buyer"

@@ -14,6 +14,7 @@ from app.core.security import hash_password, verify_password
 from app.modules.catalog.service import load_dashboard_recommendations, load_saved_cards
 from app.modules.groups.service import load_member_dashboard
 from app.modules.identity.models import BuyerProfile, LoginAttempt, User
+from app.modules.identity.photos import save_original, stored_photo
 from app.modules.identity.schemas import AccountPatch, GoogleIn, LoginIn, OtpIn, PasswordIn, RegisterIn
 
 log = get_logger(__name__)
@@ -60,6 +61,7 @@ def account_payload(user: User) -> dict:
         "budget_min": profile.budget_min if profile else None,
         "budget_max": profile.budget_max if profile else None,
         "notifications": notifications,
+        "photo": bool(profile and profile.photo_path),
     }
 
 
@@ -150,6 +152,7 @@ def verify_mobile_otp(db: Session, data: OtpIn, ip: str) -> User:
         user = _user_by_phone(db, data.phone)
         if user is None:
             raise AuthError(401, "unknown_phone", "No account uses this mobile number.")
+        ensure_active(user)
         return user
     if _user_by_phone(db, data.phone) is not None:
         raise AuthError(409, "phone_taken", "An account with this mobile number already exists.")
@@ -166,12 +169,19 @@ def verify_mobile_otp(db: Session, data: OtpIn, ip: str) -> User:
     )
 
 
+def ensure_active(user: User) -> None:
+    if user.deactivated_at is not None:
+        log.warning("deactivated account rejected", extra={"user_id": str(user.id)})
+        raise AuthError(403, "account_deactivated", "Your account is deactivated.")
+
+
 def login_user(db: Session, data: LoginIn, ip: str) -> User:
     _guard_attempts(db, data.email, ip)
     user = db.scalar(select(User).where(User.email == data.email))
     if user is None or not user.password_hash or not verify_password(data.password, user.password_hash):
         log.warning("login rejected", extra={"user_id": "-"})
         raise AuthError(401, "invalid_credentials", "Email or password is incorrect.")
+    ensure_active(user)
     return user
 
 
@@ -200,6 +210,8 @@ def google_user(db: Session, data: GoogleIn) -> User:
     user = db.scalar(select(User).where(User.google_sub == subject))
     if user is None:
         user = db.scalar(select(User).where(User.email == email))
+    if user is not None:
+        ensure_active(user)
     if user is None:
         user = User(
             email=email,
@@ -223,6 +235,25 @@ def google_user(db: Session, data: GoogleIn) -> User:
     return user
 
 
+PROFILE_CITIES = {
+    "Hyderabad",
+    "Bengaluru",
+    "Chennai",
+    "Pune",
+    "Mumbai",
+    "Vijayawada",
+    "Visakhapatnam",
+}
+PROFILE_TYPES = {
+    "Apartment",
+    "Villa",
+    "Independent house",
+    "Residential plot",
+    "Farm land",
+    "Office space",
+}
+
+
 def update_account(db: Session, user: User, data: AccountPatch) -> User:
     if user.role != "buyer" or user.profile is None:
         raise AuthError(403, "account_unavailable", "This account page is for buyer profiles.")
@@ -230,16 +261,24 @@ def update_account(db: Session, user: User, data: AccountPatch) -> User:
         user.name = data.name.strip()
     if data.phone is not None:
         stripped = data.phone.strip()
-        if stripped:
+        if stripped and _digits(stripped) == _digits(user.phone or ""):
             _phone_ok(stripped)
-        user.phone = stripped
+        elif stripped:
+            _phone_ok(stripped)
     profile = user.profile
     if data.city is not None:
-        profile.city = data.city.strip()
+        city = data.city.strip()
+        if city and city not in PROFILE_CITIES:
+            raise AuthError(422, "unknown_city", "Choose a city from the list.")
+        profile.city = city or None
     if data.cities is not None:
-        profile.cities = data.cities
+        if any(city not in PROFILE_CITIES for city in data.cities):
+            raise AuthError(422, "unknown_city", "Choose a city from the list.")
+        profile.cities = list(dict.fromkeys(data.cities))
     if data.prefs is not None:
-        profile.prefs = data.prefs
+        if any(pref not in PROFILE_TYPES for pref in data.prefs):
+            raise AuthError(422, "unknown_type", "Choose a property type from the list.")
+        profile.prefs = list(dict.fromkeys(data.prefs))
     if data.budget_min is not None:
         profile.budget_min = data.budget_min
     if data.budget_max is not None:
@@ -257,6 +296,44 @@ def update_account(db: Session, user: User, data: AccountPatch) -> User:
         profile.notify_tiers = data.notifications.tiers
         profile.notify_visits = data.notifications.visits
         profile.notify_marketing = data.notifications.marketing
+    db.commit()
+    db.refresh(user)
+    return user
+
+
+def store_profile_photo(db: Session, user: User, payload: bytes) -> User:
+    if user.role != "buyer" or user.profile is None:
+        raise AuthError(403, "account_unavailable", "This account page is for buyer profiles.")
+    save_original(user.id, payload)
+    user.profile.photo_path = None
+    db.commit()
+    db.refresh(user)
+    return user
+
+
+def profile_photo_file(user: User):
+    path = user.profile.photo_path if user.profile is not None else None
+    full = stored_photo(path)
+    if full is None:
+        raise AuthError(404, "no_photo", "No photo is stored yet.")
+    return full
+
+
+def change_phone(db: Session, user: User, phone: str, code: str, ip: str) -> User:
+    if user.role != "buyer" or user.profile is None:
+        raise AuthError(403, "account_unavailable", "This account page is for buyer profiles.")
+    _phone_ok(phone)
+    _guard_attempts(db, _digits(phone)[-10:], ip)
+    expected = get_settings().otp_dev_code
+    if not expected:
+        raise AuthError(503, "otp_not_configured", "Mobile verification is not configured yet.")
+    if not secrets.compare_digest(code.strip(), expected):
+        log.warning("otp rejected", extra={"user_id": str(user.id)})
+        raise AuthError(401, "invalid_otp", "That code is incorrect.")
+    other = _user_by_phone(db, phone)
+    if other is not None and other.id != user.id:
+        raise AuthError(409, "phone_taken", "An account with this mobile number already exists.")
+    user.phone = phone.strip()
     db.commit()
     db.refresh(user)
     return user

@@ -10,8 +10,12 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.api.v1.account import router as account_router
+from app.api.v1.admin import router as admin_router
+from app.api.v1.builder import router as builder_router
 from app.api.v1.contact import router as contact_router
+from app.api.v1.enquiries import router as enquiries_router
 from app.api.v1.auth import router as auth_router
+from app.api.v1.bookings import router as bookings_router
 from app.api.v1.groups import router as groups_router
 from app.api.v1.home import router as home_router
 from app.api.v1.listings import router as listings_router
@@ -132,11 +136,15 @@ def create_app() -> FastAPI:
     app.add_api_route("/health", health, methods=["GET"])
     app.add_api_route("/ready", ready, methods=["GET"])
     app.include_router(auth_router, prefix="/api/v1")
+    app.include_router(admin_router, prefix="/api/v1")
     app.include_router(account_router, prefix="/api/v1")
+    app.include_router(builder_router, prefix="/api/v1")
     app.include_router(home_router, prefix="/api/v1")
     app.include_router(listings_router, prefix="/api/v1")
     app.include_router(groups_router, prefix="/api/v1")
+    app.include_router(bookings_router, prefix="/api/v1")
     app.include_router(contact_router, prefix="/api/v1")
+    app.include_router(enquiries_router, prefix="/api/v1")
     return app
 
 

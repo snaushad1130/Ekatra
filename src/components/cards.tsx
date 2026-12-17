@@ -3,6 +3,7 @@ import { categoryKind } from '../data/seed';
 import {
   approvedTierIndex,
   currentPrice,
+  isGroupLive,
   maxSaving,
   maxTierTarget,
   nextTier,
@@ -50,18 +51,11 @@ export function PropertyCard({ p: e, go, list }) {
       <div className="pcard-media" onClick={c}>
         <PropertyImage p={e} />
         <div className="pcard-tags">
-          {s &&
-            [
-              'Open',
-              'Interest received',
-              'Minimum target reached',
-              'Offer confirmed',
-              'Offer pending builder confirmation',
-            ].includes(s.status) && (
-              <Badge tone="emerald" icon="users">
-                Group buying
-              </Badge>
-            )}
+          {s && isGroupLive(s) && (
+            <Badge tone="emerald" icon="users">
+              Group buying
+            </Badge>
+          )}
           <Badge>{e.status}</Badge>
         </div>
         <IconButton
@@ -129,7 +123,7 @@ export function PropertyCard({ p: e, go, list }) {
               {l == null ? void 0 : l.name}
             </div>
           </div>
-          {s && s.tiers.length > 0 && (
+          {s && isGroupLive(s) && s.tiers.length > 0 && (
             <div className="pcard-group">
               <span className="xs muted">Group from</span>
               <b className="text-emerald">{formatPrice(s.tiers[s.tiers.length - 1].price)}</b>

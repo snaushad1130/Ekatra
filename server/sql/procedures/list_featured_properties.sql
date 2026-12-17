@@ -45,6 +45,10 @@ BEGIN
   INNER JOIN projects AS pr ON pr.id = p.project_id
   INNER JOIN builders AS b ON b.id = p.builder_id
   WHERE p.listing_status = 'Published'
+    AND EXISTS (
+      SELECT 1 FROM categories AS visible
+      WHERE visible.name = p.category AND visible.enabled = 1
+    )
     AND p.group_id IS NOT NULL
   ORDER BY p.sort_order
   LIMIT row_limit;

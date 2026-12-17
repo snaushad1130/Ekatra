@@ -1,6 +1,11 @@
 import re
+from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
+
+
+class GroupDecisionIn(BaseModel):
+    action: Literal["flag", "unflag", "open", "cancel"]
 
 
 class JoinIn(BaseModel):

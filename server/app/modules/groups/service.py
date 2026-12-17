@@ -139,18 +139,23 @@ def load_group_campaigns(db: Session, filters: dict, user_id: int | None) -> dic
     }
 
 
-def _approved_price(regular: int, verified: int, tiers: list) -> int:
+def approved_unit_price(regular: int, verified: int, tiers: list) -> int | None:
     reached = -1
-    for index, tier in enumerate(tiers):
+    for index, tier in enumerate(tiers or []):
         if verified >= _int(tier.get("n")):
             reached = index
     approved = -1
     for index in range(reached + 1):
         if tiers[index].get("approved"):
             approved = index
-    if approved >= 0:
-        return _int(tiers[approved].get("price")) or regular
-    return regular
+    if approved < 0:
+        return None
+    return _int(tiers[approved].get("price")) or regular
+
+
+def _approved_price(regular: int, verified: int, tiers: list) -> int:
+    price = approved_unit_price(regular, verified, tiers)
+    return regular if price is None else price
 
 
 def load_member_dashboard(db: Session, user_id: int) -> dict:
@@ -327,6 +332,122 @@ def load_groups_home(db: Session) -> dict:
             "live_groups": _int(row.get("live_groups")),
         },
     }
+
+
+ADMIN_LIMIT = 50
+ADMIN_STATUSES = LIVE_STATUSES | {
+    "Draft",
+    "Booking in progress",
+    "Completed",
+    "Expired",
+    "Cancelled",
+}
+_GROUP_COLUMNS = (
+    "SELECT g.seed_key, g.name, g.group_type, g.status, g.regular_price, "
+    "g.interested_count, g.verified_count, g.closing_on, g.tiers, g.flagged, "
+    "p.seed_key AS property_seed, p.title AS property_title, p.category, p.config, "
+    "p.city, p.locality, p.price, p.area, p.beds, p.baths, p.status AS property_status, "
+    "p.listing_status, p.art_seed, "
+    "pr.seed_key AS project_seed, pr.name AS project_name, pr.kind AS project_kind, "
+    "pr.art_seed AS project_art_seed, pr.construction, pr.possession, "
+    "pr.status AS project_status, pr.rera, "
+    "b.seed_key AS builder_seed, b.name AS builder_name, b.since_year, "
+    "b.projects_delivered, b.verification, b.logo_tone "
+    "FROM groups AS g "
+    "INNER JOIN properties AS p ON p.id = g.property_id "
+    "INNER JOIN projects AS pr ON pr.id = g.project_id "
+    "INNER JOIN builders AS b ON b.id = g.builder_id "
+)
+
+
+def load_admin_groups(db: Session, name: str, status: str, monitor: bool) -> dict:
+    cleaned = (name or "").strip()[:160]
+    chosen = (status or "").strip()
+    if chosen and chosen not in ADMIN_STATUSES:
+        raise AuthError(422, "invalid_status", "That status is not available.")
+    rows = db.execute(
+        text(
+            _GROUP_COLUMNS
+            + "WHERE (:name = '' OR g.name LIKE CONCAT('%', :name, '%')) "
+            "AND (:status = '' OR g.status = :status) "
+            "AND (:monitor = 0 OR g.flagged = 1 OR g.status IN ("
+            "'Open', 'Interest received', 'Minimum target reached', "
+            "'Offer pending builder confirmation', 'Offer confirmed')) "
+            "ORDER BY g.id DESC "
+            "LIMIT :row_limit"
+        ),
+        {
+            "name": cleaned,
+            "status": chosen,
+            "monitor": 1 if monitor else 0,
+            "row_limit": ADMIN_LIMIT,
+        },
+    ).mappings()
+    return {"groups": [_admin_group_row(row) for row in rows]}
+
+
+def decide_admin_group(
+    db: Session,
+    seed_key: str,
+    action: str,
+    name: str,
+    status: str,
+    monitor: bool,
+) -> dict:
+    if not seed_key.isalnum() or len(seed_key) > 16:
+        raise AuthError(404, "not_found", "That campaign was not found.")
+    row = db.execute(
+        text("SELECT id, status, property_id FROM groups WHERE seed_key = :seed_key"),
+        {"seed_key": seed_key},
+    ).mappings().first()
+    if row is None:
+        raise AuthError(404, "not_found", "That campaign was not found.")
+    current = str(row["status"] or "")
+    group_id = int(row["id"])
+    if action == "flag":
+        statement = "UPDATE groups SET flagged = 1 WHERE id = :group_id"
+        params = {"group_id": group_id}
+    elif action == "unflag":
+        statement = "UPDATE groups SET flagged = 0 WHERE id = :group_id"
+        params = {"group_id": group_id}
+    elif action == "open":
+        if current != "Draft":
+            raise AuthError(422, "invalid_status", "Only a draft campaign can be opened.")
+        statement = (
+            "UPDATE groups SET status = 'Open' "
+            "WHERE id = :group_id AND status = 'Draft'"
+        )
+        params = {"group_id": group_id}
+    elif action == "cancel":
+        if current not in LIVE_STATUSES:
+            raise AuthError(422, "invalid_status", "Only a live campaign can be cancelled.")
+        statement = (
+            "UPDATE groups SET status = 'Cancelled' "
+            "WHERE id = :group_id AND status = :current"
+        )
+        params = {"group_id": group_id, "current": current}
+    else:
+        raise AuthError(422, "invalid_status", "That decision is not available.")
+    result = db.execute(text(statement), params)
+    if result.rowcount == 0:
+        db.rollback()
+        raise AuthError(409, "campaign_changed", "This campaign changed. Refresh and try again.")
+    if action == "open":
+        db.execute(
+            text(
+                "UPDATE properties SET group_id = :group_id "
+                "WHERE id = :property_id AND listing_status = 'Published'"
+            ),
+            {"group_id": group_id, "property_id": int(row["property_id"])},
+        )
+    db.commit()
+    return load_admin_groups(db, name, status, monitor)
+
+
+def _admin_group_row(row: dict) -> dict:
+    payload = _group_row(row)
+    payload["flagged"] = bool(row["flagged"])
+    return payload
 
 
 def _group_row(row: dict) -> dict:

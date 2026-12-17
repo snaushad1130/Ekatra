@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { acceptGroupOffer, asAppBooking, getBookings, requestStoredBooking } from '../api/bookings';
 import { getGroups, joinGroup as submitJoin } from '../api/groups';
 import { CITIES } from '../data/seed';
 import {
@@ -428,7 +429,7 @@ export function GroupsPage({ go: e, params }) {
 }
 export function GroupDetailPage({ go: e, params }) {
   var wn, Ui;
-  let { s: n, a, sel } = useApp(),
+  let { s: n, a, sel, toast } = useApp(),
     i = useNav(),
     s = useIsMobile(),
     o = sel.group(params == null ? void 0 : params.id),
@@ -436,7 +437,23 @@ export function GroupDetailPage({ go: e, params }) {
     [h, c] = useState(false),
     [w, C] = useState(false),
     [x, p] = useState(false),
-    [N, f] = useState('overview');
+    [N, f] = useState('overview'),
+    fromApiBuyer = !!(n.session && n.session.fromApi && n.session.role === 'buyer'),
+    saving = useRef(false);
+  useEffect(() => {
+    if (!fromApiBuyer) return undefined;
+    let current = true;
+    getBookings()
+      .then((data) => {
+        if (!current || !n.session) return;
+        a.adoptAcceptances(data.accepted);
+        a.adoptBookings((data.bookings || []).map((row) => asAppBooking(row, n.session.refId)));
+      })
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [fromApiBuyer]);
   if (!o)
     return (
       <EmptyState
@@ -469,11 +486,41 @@ export function GroupDetailPage({ go: e, params }) {
       o.status === 'Completed' ||
       o.status === 'Draft' ? null : R ? (
         ['Offer confirmed', 'Booking in progress'].includes(o.status) && !M ? (
-          <Button v="emerald" icon="check" onClick={() => a.acceptOffer(o.id)}>
+          <Button
+            v="emerald"
+            icon="check"
+            onClick={() =>
+              i.requireBuyer(() => {
+                if (!fromApiBuyer) {
+                  a.acceptOffer(o.id);
+                  return;
+                }
+                if (saving.current) return;
+                saving.current = true;
+                acceptGroupOffer(o.id)
+                  .then(() => {
+                    a.markAccepted(o.id);
+                    toast('Offer accepted. You can now submit a booking request.');
+                  })
+                  .catch((error) => {
+                    toast((error && error.message) || 'Could not accept the offer', 'err');
+                  })
+                  .finally(() => {
+                    saving.current = false;
+                  });
+              }, 'Sign in to accept this offer')
+            }
+          >
             Accept confirmed offer
           </Button>
         ) : M && !Be ? (
-          <Button v="emerald" icon="file" onClick={() => p(true)}>
+          <Button
+            v="emerald"
+            icon="file"
+            onClick={() =>
+              i.requireBuyer(() => p(true), 'Sign in to request a booking')
+            }
+          >
             Submit booking request
           </Button>
         ) : Be ? (
@@ -1613,9 +1660,19 @@ function JoinSuccess({ g, before }) {
   );
 }
 function BookingRequestModal({ open: e, onClose: t, g, p }) {
-  let { a } = useApp(),
+  let { s: state, a, toast } = useApp(),
+    fromApi = !!(state.session && state.session.fromApi && state.session.role === 'buyer'),
     [i, s] = useState(''),
+    [busy, setBusy] = useState(false),
+    key = useRef(''),
     o = ['A-0604', 'A-1203', 'B-0907', 'B-1502', 'A-2101'];
+  useEffect(() => {
+    if (!e) return;
+    key.current =
+      typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'book' + Date.now();
+    s('');
+    setBusy(false);
+  }, [e]);
   return (
     <Modal
       open={e}
@@ -1629,9 +1686,30 @@ function BookingRequestModal({ open: e, onClose: t, g, p }) {
           </Button>
           <Button
             v="emerald"
-            disabled={!i}
+            disabled={!i || busy}
             onClick={() => {
-              (a.requestBooking(g.id, i), t());
+              if (!fromApi) {
+                a.requestBooking(g.id, i);
+                t();
+                return;
+              }
+              if (busy) return;
+              setBusy(true);
+              requestStoredBooking(g.id, i, key.current)
+                .then((data) => {
+                  a.rememberGroupStatus(g.id, data.group_status);
+                  return getBookings();
+                })
+                .then((data) => {
+                  a.adoptAcceptances(data.accepted);
+                  a.adoptBookings((data.bookings || []).map((row) => asAppBooking(row, state.session.refId)));
+                  toast('Booking request submitted to the builder. No payment has been taken.');
+                  t();
+                })
+                .catch((error) => {
+                  toast((error && error.message) || 'Could not submit the booking', 'err');
+                  setBusy(false);
+                });
             }}
           >
             Submit request

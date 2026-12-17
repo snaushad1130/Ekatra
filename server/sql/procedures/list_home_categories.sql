@@ -15,6 +15,7 @@ BEGIN
         AND p.listing_status = 'Published'
     ) AS listing_count
   FROM categories AS c
+  WHERE c.enabled = 1
   ORDER BY c.sort_order
   LIMIT row_limit;
 END

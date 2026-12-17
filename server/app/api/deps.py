@@ -35,6 +35,12 @@ def current_user(request: Request, db: Session = Depends(get_db)) -> User:
             status_code=401,
             detail={"code": "unauthenticated", "message": "Sign in to continue."},
         )
+    if user.deactivated_at is not None:
+        request.session.clear()
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "account_deactivated", "message": "Your account is deactivated."},
+        )
     return user
 
 
@@ -46,8 +52,28 @@ def optional_buyer(request: Request, db: Session = Depends(get_db)) -> User | No
         user = db.get(User, int(user_id))
     except (TypeError, ValueError):
         return None
-    if user is None or user.role != "buyer":
+    if user is None or user.role != "buyer" or user.deactivated_at is not None:
+        if user is not None and user.deactivated_at is not None:
+            request.session.clear()
         return None
+    return user
+
+
+def require_admin(user: User = Depends(current_user)) -> User:
+    if user.role != "admin":
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "account_unavailable", "message": "This page is for admin accounts."},
+        )
+    return user
+
+
+def require_builder(user: User = Depends(current_user)) -> User:
+    if user.role != "builder":
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "account_unavailable", "message": "This page is for builder accounts."},
+        )
     return user
 
 
