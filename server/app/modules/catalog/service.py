@@ -34,8 +34,13 @@ def _tiers(value):
     return value or []
 
 
-def load_saved_cards(db: Session, user_id: int) -> dict:
-    rows = call_procedure(db, "list_saved_cards", {"user_id": user_id, "row_limit": 3})
+SAVED_PAGE_LIMIT = 50
+COMPARE_PAGE_LIMIT = 4
+
+
+def load_saved_cards(db: Session, user_id: int, row_limit: int = 3) -> dict:
+    limit = row_limit if 1 <= row_limit <= SAVED_PAGE_LIMIT else 3
+    rows = call_procedure(db, "list_saved_cards", {"user_id": user_id, "row_limit": limit})
     count = db.execute(
         text(
             "SELECT COUNT(*) FROM saved_properties AS s "
@@ -45,6 +50,13 @@ def load_saved_cards(db: Session, user_id: int) -> dict:
         {"user_id": user_id},
     ).scalar()
     return {"count": _int(count), "properties": [_property_row(row) for row in rows]}
+
+
+def load_compared_cards(db: Session, user_id: int) -> list:
+    rows = call_procedure(
+        db, "list_compared_cards", {"user_id": user_id, "row_limit": COMPARE_PAGE_LIMIT}
+    )
+    return [_explore_row(row) for row in rows]
 
 
 def load_dashboard_recommendations(db: Session, user_id: int) -> list:
@@ -109,6 +121,10 @@ def _project_row(row: dict) -> dict:
         "possession": _text(row["possession"]),
         "status": _text(row["status"]),
         "rera": _text(row["rera"]),
+        "address": _text(row["address"]) if row.get("address") else "",
+        "total_units": _int(row["total_units"]) if row.get("total_units") is not None else 0,
+        "available_units": _int(row["available_units"]) if row.get("available_units") is not None else 0,
+        "cover_media_id": _text(row["cover_media_id"]) if row.get("cover_media_id") else "",
         "builder_seed": _text(row["builder_seed"]),
         "builder_name": _text(row["builder_name"]),
         "since_year": _int(row["since_year"]),
@@ -133,6 +149,9 @@ def _property_row(row: dict) -> dict:
         "status": _text(row["status"]),
         "listing_status": _text(row["listing_status"]),
         "art_seed": _int(row["art_seed"]),
+        "inventory": _int(row["inventory"]) if row.get("inventory") is not None else 0,
+        "pricing": _pricing(row.get("pricing")),
+        "cover_media_id": _text(row["cover_media_id"]) if row.get("cover_media_id") else "",
         "group_seed": _text(row["group_seed"]),
         "group_name": _text(row["group_name"]),
         "group_type": _text(row["group_type"]),
@@ -150,6 +169,9 @@ def _property_row(row: dict) -> dict:
         "possession": _text(row["possession"]),
         "project_status": _text(row["project_status"]),
         "rera": _text(row["rera"]),
+        "project_address": _text(row["project_address"]) if row.get("project_address") else "",
+        "total_units": _int(row["total_units"]) if row.get("total_units") is not None else 0,
+        "available_units": _int(row["available_units"]) if row.get("available_units") is not None else 0,
         "builder_seed": _text(row["builder_seed"]),
         "builder_name": _text(row["builder_name"]),
         "since_year": _int(row["since_year"]),
@@ -175,6 +197,26 @@ def _json_list(value) -> list:
     if not isinstance(value, list):
         return []
     return value
+
+
+def _pricing(value):
+    if isinstance(value, str):
+        value = json.loads(value) if value else None
+    if not isinstance(value, dict):
+        return None
+    return {
+        "parking": _int(value.get("parking")),
+        "club": _int(value.get("club")),
+        "reg": float(value.get("reg") or 0),
+        "maint": float(value.get("maint") or 0),
+        "other": _int(value.get("other")),
+    }
+
+
+def _rate(value) -> float:
+    if value is None or value == "":
+        return 0.0
+    return float(value)
 
 
 def load_explore_listings(db: Session, filters: dict) -> dict:
@@ -227,10 +269,22 @@ def load_explore_listings(db: Session, filters: dict) -> dict:
                 db, "list_explore_localities", {"city_name": shared["city_name"]}
             )
         ]
+    names = db.execute(
+        text(
+            "SELECT name FROM categories WHERE enabled = 1 "
+            "ORDER BY sort_order, id LIMIT :row_limit"
+        ),
+        {"row_limit": 50},
+    ).scalars()
     return {
         "total": total,
         "listings": [_explore_row(row) for row in rows],
         "localities": localities,
+        "categories": [_text(name) for name in names],
+        "amenities": [
+            _text(row["amenity"])
+            for row in call_procedure(db, "list_catalog_amenities", {"row_limit": 50})
+        ],
     }
 
 
@@ -239,4 +293,60 @@ def _explore_row(row: dict) -> dict:
     listed["plot_area"] = _int(row["plot_area"])
     listed["property_possession"] = _text(row["property_possession"])
     listed["project_amenities"] = _json_list(row["project_amenities"])
+    listed["project_address"] = _text(row["project_address"]) if row.get("project_address") else ""
     return listed
+
+
+LOCALITY_LIMIT = 50
+AMENITY_LIMIT = 50
+RECENT_LIMIT = 6
+
+
+def load_recent_cards(db: Session, user_id: int) -> list:
+    rows = call_procedure(db, "list_recent_cards", {"user_id": user_id, "row_limit": RECENT_LIMIT})
+    return [_property_row(row) for row in rows]
+
+
+def load_catalog(db: Session, city: str = "") -> dict:
+    city_name = (city or "").strip()[:80]
+    cities = call_procedure(db, "list_home_cities", {"row_limit": CITY_LIMIT})
+    categories = call_procedure(db, "list_home_categories", {"row_limit": CATEGORY_LIMIT})
+    amenities = call_procedure(db, "list_catalog_amenities", {"row_limit": AMENITY_LIMIT})
+    localities: list[str] = []
+    if city_name:
+        localities = [
+            _text(row["locality"])
+            for row in call_procedure(
+                db,
+                "list_catalog_localities",
+                {"city_name": city_name, "row_limit": LOCALITY_LIMIT},
+            )
+        ]
+    settings_rows = call_procedure(db, "get_platform_settings")
+    settings = settings_rows[0] if settings_rows else {}
+    return {
+        "cities": [_text(row["name"]) for row in cities],
+        "categories": [
+            {
+                "name": _text(row["name"]),
+                "icon": _text(row["icon"]),
+                "kind": _text(row["kind"]),
+                "group_name": _text(row["group_name"]),
+            }
+            for row in categories
+        ],
+        "amenities": [_text(row["amenity"]) for row in amenities],
+        "localities": localities,
+        "contact": {
+            "email": _text(settings.get("support_email")),
+            "phone": _text(settings.get("support_phone")),
+            "hours": _text(settings.get("support_hours")),
+            "address": _text(settings.get("support_address")),
+        },
+        "rates": {
+            "gst_residential_uc": _rate(settings.get("gst_residential_uc")),
+            "gst_other_uc": _rate(settings.get("gst_other_uc")),
+            "gst_ready": _rate(settings.get("gst_ready")),
+            "stamp_duty_pct": _rate(settings.get("stamp_duty_pct")),
+        },
+    }

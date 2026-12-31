@@ -7,5 +7,9 @@ BEGIN
   FROM properties AS p
   WHERE p.listing_status = 'Published'
     AND p.city = city_name
+    AND EXISTS (
+      SELECT 1 FROM categories AS visible
+      WHERE visible.name = p.category AND visible.enabled = 1
+    )
   ORDER BY p.locality;
 END

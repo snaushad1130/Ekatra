@@ -9,3 +9,5 @@ bcrypt>=4.2
 google-auth>=2.36
 requests>=2.32
 itsdangerous>=2.2
+pillow>=11.0
+python-multipart>=0.0.20

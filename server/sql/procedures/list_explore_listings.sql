@@ -42,6 +42,17 @@ BEGIN
     p.possession AS property_possession,
     p.listing_status,
     p.art_seed,
+    p.inventory,
+    p.pricing,
+    (
+      SELECT m.id
+      FROM project_media AS m
+      WHERE m.project_id = p.project_id
+        AND m.status = 'Live'
+        AND m.kind IN ('Project images', 'Property images')
+      ORDER BY m.id DESC
+      LIMIT 1
+    ) AS cover_media_id,
     g.seed_key AS group_seed,
     g.name AS group_name,
     g.group_type,
@@ -59,6 +70,9 @@ BEGIN
     pr.possession,
     pr.status AS project_status,
     pr.rera,
+    pr.address AS project_address,
+    pr.total_units,
+    pr.available_units,
     pr.amenities AS project_amenities,
     b.seed_key AS builder_seed,
     b.name AS builder_name,
@@ -71,6 +85,10 @@ BEGIN
   INNER JOIN builders AS b ON b.id = p.builder_id
   LEFT JOIN groups AS g ON g.id = p.group_id
   WHERE p.listing_status = 'Published'
+    AND EXISTS (
+      SELECT 1 FROM categories AS visible
+      WHERE visible.name = p.category AND visible.enabled = 1
+    )
     AND (
       q = ''
       OR p.title LIKE CONCAT('%', q, '%')

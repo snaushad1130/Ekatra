@@ -1,6 +1,15 @@
 import { apiBaseUrl } from '../config';
 import { ApiError } from './identity';
-import type { HomeBuilder, HomeGroup, HomeLookups, HomeProject, HomeProperty, HomeTier } from './home';
+import {
+  listingPricing,
+  type HomeBuilder,
+  type HomeGroup,
+  type HomeLookups,
+  type HomeProject,
+  type HomeProperty,
+  type HomeTier,
+  type ListingPricing,
+} from './home';
 
 export type GroupsPayload = {
   total: number;
@@ -35,6 +44,14 @@ type GroupRow = {
   property_status: string;
   listing_status: string;
   art_seed: number;
+  inventory?: number;
+  units?: string[];
+  pricing?: ListingPricing | string | null;
+  project_address?: string;
+  total_units?: number;
+  available_units?: number;
+  cover_media_id?: string;
+  creator_key?: string;
   project_seed: string;
   project_name: string;
   project_kind: string;
@@ -49,6 +66,17 @@ type GroupRow = {
   projects_delivered: number;
   verification: string;
   logo_tone: number;
+  flagged?: boolean;
+  description?: string;
+  conditions?: string;
+  disclaimer?: string;
+  updates?: { id?: string; type?: string; who?: string; text?: string; when?: string }[];
+  max_buyers?: number;
+  expires_on?: string;
+  accepted_count?: number;
+  booking_count?: number;
+  confirmed_count?: number;
+  members?: string[];
 };
 
 type GroupsResponse = {
@@ -94,8 +122,29 @@ const mapGroups = (raw: GroupsResponse): GroupsPayload => {
       status: row.status,
       regular: row.regular_price,
       tiers: tiersOf(row.tiers),
-      counts: { interested: row.interested_count, verified: row.verified_count },
+      counts: {
+        interested: row.interested_count,
+        verified: row.verified_count,
+        accepted: row.accepted_count || 0,
+        bookingReq: row.booking_count || 0,
+        confirmed: row.confirmed_count || 0,
+      },
       closing: row.closing_on,
+      desc: row.description || '',
+      conditions: row.conditions || '',
+      disclaimer: row.disclaimer || '',
+      expiry: row.expires_on || '',
+      maxBuyers: row.max_buyers || 0,
+      flagged: !!row.flagged,
+      feed: (row.updates || []).map((item, index) => ({
+        id: item.id || String(index + 1),
+        type: item.type || 'progress',
+        who: item.who || '',
+        text: item.text || '',
+        when: item.when || '',
+      })),
+      members: row.members || [],
+      creatorId: row.creator_key || '',
     };
     const property: HomeProperty = {
       id: row.property_seed,
@@ -114,6 +163,10 @@ const mapGroups = (raw: GroupsResponse): GroupsPayload => {
       status: row.property_status,
       listingStatus: row.listing_status,
       seed: row.art_seed,
+      coverMediaId: row.cover_media_id || '',
+      inventory: row.inventory || 0,
+      units: row.units || [],
+      pricing: listingPricing(row.pricing),
     };
     const project: HomeProject = {
       id: row.project_seed,
@@ -127,6 +180,9 @@ const mapGroups = (raw: GroupsResponse): GroupsPayload => {
       possession: row.possession,
       status: row.project_status,
       rera: row.rera,
+      address: row.project_address || '',
+      totalUnits: row.total_units || 0,
+      availableUnits: row.available_units || 0,
     };
     const builder: HomeBuilder = {
       id: row.builder_seed,
@@ -151,6 +207,16 @@ const mapGroups = (raw: GroupsResponse): GroupsPayload => {
     joined: raw.joined || [],
     groups,
     lookups,
+  };
+};
+
+export const asStoredGroup = (row: GroupRow & { flagged?: boolean }) => {
+  const mapped = mapGroups({ total: 1, groups: [row] });
+  return {
+    ...mapped.groups[0],
+    builder: row.builder_name,
+    flagged: !!row.flagged,
+    lookups: mapped.lookups,
   };
 };
 
@@ -197,7 +263,156 @@ export type JoinResult = {
   verifiedCount: number;
 };
 
-export const joinGroup = async (id: string, idempotencyKey: string): Promise<JoinResult> => {
+export type CreateGroupInput = {
+  name: string;
+  propertyId: string;
+  target: number;
+  closing: string;
+  description: string;
+  groupType: 'Public' | 'Private';
+  idempotencyKey: string;
+};
+
+export const createGroup = async (input: CreateGroupInput) => {
+  if (!apiBaseUrl) {
+    throw new ApiError('not_configured', 'The API address is not configured.');
+  }
+  let response: Response;
+  try {
+    response = await fetch(`${apiBaseUrl}/groups`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: input.name,
+        property_id: input.propertyId,
+        target: input.target,
+        closing: input.closing,
+        description: input.description,
+        group_type: input.groupType,
+        idempotency_key: input.idempotencyKey,
+      }),
+    });
+  } catch {
+    throw new ApiError('unavailable', 'The groups service is not running.');
+  }
+  const body = await response.json().catch(() => null);
+  if (!response.ok || !body || !body.seed_key) {
+    const error = body && body.error;
+    throw new ApiError(
+      (error && error.code) || 'request_failed',
+      (error && error.message) || 'Could not create this group.',
+      body && body.request_id,
+    );
+  }
+  return asStoredGroup(body);
+};
+
+export type GroupMember = {
+  display_name: string;
+  status: string;
+  joined_on: string;
+  is_you: boolean;
+  is_organiser: boolean;
+};
+
+export type GroupInvite = {
+  id: string;
+  channel: string;
+  recipient: string;
+  status: string;
+  created_on: string;
+};
+
+const readGroupJson = async <T>(path: string): Promise<T> => {
+  if (!apiBaseUrl) {
+    throw new ApiError('not_configured', 'The API address is not configured.');
+  }
+  let response: Response;
+  try {
+    response = await fetch(`${apiBaseUrl}${path}`, { credentials: 'include' });
+  } catch {
+    throw new ApiError('unavailable', 'The groups service is not running.');
+  }
+  const body = await response.json().catch(() => null);
+  if (!response.ok || !body) {
+    const error = body && body.error;
+    throw new ApiError(
+      (error && error.code) || 'request_failed',
+      (error && error.message) || 'Something went wrong.',
+      body && body.request_id,
+    );
+  }
+  return body as T;
+};
+
+export const getGroupMembers = (id: string, offset = 0, invite = '') =>
+  readGroupJson<{ total: number; members: GroupMember[] }>(
+    `/groups/${encodeURIComponent(id)}/members?offset=${offset}${invite ? `&invite=${encodeURIComponent(invite)}` : ''}`,
+  );
+
+export const getGroupInvites = (id: string, offset = 0) =>
+  readGroupJson<{ total: number; invites: GroupInvite[] }>(
+    `/groups/${encodeURIComponent(id)}/invites?offset=${offset}`,
+  );
+
+export const createGroupInvite = async (id: string, channel: string, recipient: string) => {
+  if (!apiBaseUrl) {
+    throw new ApiError('not_configured', 'The API address is not configured.');
+  }
+  let response: Response;
+  try {
+    response = await fetch(`${apiBaseUrl}/groups/${encodeURIComponent(id)}/invites`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ channel, recipient }),
+    });
+  } catch {
+    throw new ApiError('unavailable', 'The groups service is not running.');
+  }
+  const body = await response.json().catch(() => null);
+  if (!response.ok || !body) {
+    const error = body && body.error;
+    throw new ApiError(
+      (error && error.code) || 'request_failed',
+      (error && error.message) || 'Could not store this invitation.',
+      body && body.request_id,
+    );
+  }
+  return body as { token: string; group_id: string; invites: GroupInvite[] };
+};
+
+export const getGroup = async (id: string, invite = ''): Promise<GroupsPayload> => {
+  if (!apiBaseUrl) {
+    throw new ApiError('not_configured', 'The API address is not configured.');
+  }
+  let response: Response;
+  try {
+    response = await fetch(
+      `${apiBaseUrl}/groups/${encodeURIComponent(id)}${invite ? `?invite=${encodeURIComponent(invite)}` : ''}`,
+      { credentials: 'include' },
+    );
+  } catch {
+    throw new ApiError('unavailable', 'The groups service is not running.');
+  }
+  const body = await response.json().catch(() => null);
+  if (!response.ok || !body) {
+    const error = body && body.error;
+    throw new ApiError(
+      (error && error.code) || 'request_failed',
+      (error && error.message) || 'Something went wrong.',
+      body && body.request_id,
+    );
+  }
+  return mapGroups({ total: 1, groups: [body] });
+};
+
+export const joinGroup = async (
+  id: string,
+  idempotencyKey: string,
+  inviteToken = '',
+): Promise<JoinResult> => {
   if (!apiBaseUrl) {
     throw new ApiError('not_configured', 'The API address is not configured.');
   }
@@ -207,7 +422,7 @@ export const joinGroup = async (id: string, idempotencyKey: string): Promise<Joi
       method: 'POST',
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ idempotency_key: idempotencyKey }),
+      body: JSON.stringify({ idempotency_key: idempotencyKey, invite_token: inviteToken }),
     });
   } catch {
     throw new ApiError('unavailable', 'The groups service is not running.');

@@ -24,6 +24,8 @@ export type Account = {
   budgetMin: number | null;
   budgetMax: number | null;
   notifications: AccountNotifications;
+  photo: boolean;
+  expiresInSeconds: number;
 };
 
 export class ApiError extends Error {
@@ -52,6 +54,8 @@ type AccountResponse = {
   budget_min?: number | null;
   budget_max?: number | null;
   notifications: AccountNotifications;
+  photo?: boolean;
+  expires_in_seconds?: number;
 };
 
 type GoogleCredential = { credential: string };
@@ -87,6 +91,8 @@ const mapAccount = (raw: AccountResponse): Account => ({
   budgetMin: raw.budget_min ?? null,
   budgetMax: raw.budget_max ?? null,
   notifications: raw.notifications,
+  photo: !!raw.photo,
+  expiresInSeconds: Math.max(0, Number(raw.expires_in_seconds) || 0),
 });
 
 export const toSession = (account: Account) => ({
@@ -97,6 +103,7 @@ export const toSession = (account: Account) => ({
   role: account.role,
   refId: `api-${account.id}`,
   phone: account.phone,
+  company: account.company,
   city: account.city,
   cities: account.cities,
   prefs: account.prefs,
@@ -104,6 +111,9 @@ export const toSession = (account: Account) => ({
   hasPassword: account.hasPassword,
   passwordChangedAt: account.passwordChangedAt,
   notifications: account.notifications,
+  photo: account.photo,
+  expiresInSeconds: account.expiresInSeconds,
+  expiresAt: Date.now() + account.expiresInSeconds * 1000,
 });
 
 async function send(path: string, options: RequestInit = {}, allowAnonymous = false): Promise<Account | null> {
@@ -117,7 +127,7 @@ async function send(path: string, options: RequestInit = {}, allowAnonymous = fa
       credentials: 'include',
       headers: {
         Accept: 'application/json',
-        ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+        ...(options.body && !(options.body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}),
       },
     });
   } catch {
@@ -148,7 +158,7 @@ export const loginAccount = (email: string, password: string) =>
   sendAccount('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) });
 
 export const verifyMobileOtp = (body: {
-  purpose: 'register' | 'login';
+  purpose: 'register' | 'login' | 'change_phone';
   phone: string;
   code: string;
   role?: string;
@@ -173,11 +183,52 @@ export const signInWithGoogle = (credential: string, role: string) =>
 export const updateAccount = (patch: Record<string, unknown>) =>
   sendAccount('/account', { method: 'PATCH', body: JSON.stringify(patch) });
 
+export const uploadPhoto = (file: File) => {
+  const body = new FormData();
+  body.append('file', file);
+  return sendAccount('/account/photo', { method: 'POST', body });
+};
+
 export const changePassword = (currentPassword: string, newPassword: string) =>
   sendAccount('/account/password', {
     method: 'POST',
     body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
   });
+
+const postAuth = async (path: string, body: Record<string, string>) => {
+  if (!apiBaseUrl) {
+    throw new ApiError('not_configured', 'The API address is not configured.');
+  }
+  let response: Response;
+  try {
+    response = await fetch(`${apiBaseUrl}${path}`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw new ApiError('unavailable', 'The account service is not running.');
+  }
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) {
+    const error = payload && payload.error;
+    throw new ApiError(
+      (error && error.code) || 'request_failed',
+      (error && error.message) || 'Something went wrong.',
+      payload && payload.request_id,
+    );
+  }
+  return (payload && payload.message) || '';
+};
+
+export const requestPasswordReset = (email: string) => postAuth('/auth/forgot', { email });
+
+export const resetAccountPassword = (token: string, password: string) =>
+  postAuth('/auth/reset', { token, password });
 
 export const logoutAccount = async () => {
   if (!apiBaseUrl) return;

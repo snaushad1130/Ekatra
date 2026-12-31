@@ -1,7 +1,18 @@
 // @ts-nocheck
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { getGroups, joinGroup as submitJoin } from '../api/groups';
-import { CITIES } from '../data/seed';
+import { acceptGroupOffer, asAppBooking, getBookings, requestStoredBooking } from '../api/bookings';
+import {
+  createGroup as submitCreate,
+  createGroupInvite,
+  getGroup,
+  getGroupInvites,
+  getGroupMembers,
+  getGroups,
+  joinGroup as submitJoin,
+} from '../api/groups';
+import { getCatalog } from '../api/catalog';
+import { getHome } from '../api/home';
+import { getListings } from '../api/listings';
 import {
   approvedTierIndex,
   costBreakdown,
@@ -28,7 +39,6 @@ import {
   Input,
   Modal,
   Notice,
-  OtpInput,
   PageHead,
   ProgressBar,
   Select,
@@ -44,14 +54,21 @@ import {
   useIsMobile,
 } from '../components/ui';
 import { GroupCard, GroupCounts, PropertyImage, TierLadder } from '../components/cards';
+const mergeBag = (base, extra) => {
+  let out = { ...(base || {}) };
+  Object.entries(extra || {}).forEach(([id, row]) => {
+    out[id] = { ...(out[id] || {}), ...row };
+  });
+  return out;
+};
 const mergeLookups = (base, extra) => ({
-  properties: { ...((base && base.properties) || {}), ...(extra.properties || {}) },
-  groups: { ...((base && base.groups) || {}), ...(extra.groups || {}) },
-  projects: { ...((base && base.projects) || {}), ...(extra.projects || {}) },
-  builders: { ...((base && base.builders) || {}), ...(extra.builders || {}) },
+  properties: mergeBag(base && base.properties, extra.properties),
+  groups: mergeBag(base && base.groups, extra.groups),
+  projects: mergeBag(base && base.projects, extra.projects),
+  builders: mergeBag(base && base.builders, extra.builders),
 });
 export function GroupsPage({ go: e, params }) {
-  let { s: n, a: actions, sel } = useApp(),
+  let { s: n, a: actions } = useApp(),
     a = useIsMobile(),
     [i, s] = useState((params == null ? void 0 : params.tab) || 'live'),
     [o, l] = useState({
@@ -65,6 +82,9 @@ export function GroupsPage({ go: e, params }) {
     [m, h] = useState(false),
     [remote, setRemote] = useState(null),
     [more, setMore] = useState(false),
+    [cities, setCities] = useState([]),
+    [builders, setBuilders] = useState([]),
+    [categories, setCategories] = useState([]),
     homeRef = useRef(n.guestHome),
     fromApiBuyer = !!(n.session && n.session.fromApi && n.session.role === 'buyer'),
     query = useMemo(
@@ -82,7 +102,34 @@ export function GroupsPage({ go: e, params }) {
   homeRef.current = n.guestHome;
   useEffect(() => {
     let live = true;
+    getHome()
+      .then((data) => {
+        if (!live) return;
+        setCities(data.cities || []);
+        setBuilders(data.builders || []);
+        actions.adoptGuestHome(mergeLookups(homeRef.current, data.lookups));
+      })
+      .catch(() => {
+        if (!live) return;
+        setCities([]);
+        setBuilders([]);
+      });
+    getCatalog()
+      .then((data) => {
+        if (!live) return;
+        setCategories((data.categories || []).map((item) => item.name));
+      })
+      .catch(() => {
+        if (live) setCategories([]);
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
+  useEffect(() => {
+    let live = true;
     setMore(false);
+    setRemote(null);
     getGroups({ ...query, offset: 0 })
       .then((data) => {
         if (!live) return;
@@ -108,42 +155,11 @@ export function GroupsPage({ go: e, params }) {
     if (!fromApiBuyer || !remote || remote.failed) return;
     actions.adoptMemberships(remote.joined);
   }, [fromApiBuyer, remote]);
-  let c = useMemo(() => {
-      let C = n.groups.filter((x) => {
-        if (
-          (i === 'live' && !(isGroupLive(x) && x.type === 'Public')) ||
-          (i === 'mine' && !n.joined[x.id]) ||
-          (i === 'done' &&
-            !['Booking in progress', 'Completed', 'Expired', 'Cancelled'].includes(x.status))
-        )
-          return false;
-        let p = sel.prop(x.propertyId);
-        return !(
-          (o.city && p.city !== o.city) ||
-          (o.builder && x.builderId !== o.builder) ||
-          (o.type && p.category !== o.type) ||
-          (o.size === 'small' && maxTierTarget(x) > 10) ||
-          (o.size === 'large' && maxTierTarget(x) <= 10) ||
-          (o.discount && (maxSaving(x) / x.regular) * 100 < +o.discount)
-        );
-      });
-      return (
-        o.sort === 'progress' &&
-          C.sort(
-            (x, p) => p.counts.verified / maxTierTarget(p) - x.counts.verified / maxTierTarget(x),
-          ),
-        o.sort === 'discount' &&
-          C.sort((x, p) => maxSaving(p) / p.regular - maxSaving(x) / x.regular),
-        o.sort === 'closing' && C.sort((x, p) => x.closing.localeCompare(p.closing)),
-        C
-      );
-    }, [i, o, n.groups, n.joined]),
-    usingApi = remote && !remote.failed,
-    useRemoteList = usingApi && (i !== 'mine' || fromApiBuyer),
-    cards = useRemoteList ? remote.items : c,
-    shown = useRemoteList ? remote.total : c.length,
+  let usingApi = remote && !remote.failed,
+    cards = usingApi ? remote.items : [],
+    shown = usingApi ? remote.total : 0,
     loadMore = () => {
-      if (!useRemoteList || more || remote.items.length >= remote.total) return;
+      if (!usingApi || more || remote.items.length >= remote.total) return;
       let offset = remote.items.length;
       setMore(true);
       getGroups({ ...query, offset })
@@ -181,7 +197,7 @@ export function GroupsPage({ go: e, params }) {
               value: '',
               label: 'All cities',
             },
-            ...CITIES,
+            ...cities,
           ]}
         />
         <Select
@@ -198,7 +214,7 @@ export function GroupsPage({ go: e, params }) {
               value: '',
               label: 'All builders',
             },
-            ...n.builders
+            ...builders
               .filter((C) => C.verification === 'Approved')
               .map((C) => ({
                 value: C.id,
@@ -220,11 +236,7 @@ export function GroupsPage({ go: e, params }) {
               value: '',
               label: 'All property types',
             },
-            'Apartment',
-            'Villa',
-            'Farm land',
-            'Office space',
-            'Residential plot',
+            ...categories,
           ]}
         />
         <Select
@@ -346,12 +358,12 @@ export function GroupsPage({ go: e, params }) {
             {
               value: 'live',
               label: 'Live campaigns',
-              count: usingApi ? remote.liveCount : n.groups.filter((C) => isGroupLive(C) && C.type === 'Public').length,
+              count: usingApi ? remote.liveCount : void 0,
             },
             {
               value: 'mine',
               label: 'My groups',
-              count: (fromApiBuyer && usingApi ? remote.mineCount : Object.keys(n.joined).length) || void 0,
+              count: (fromApiBuyer && usingApi ? remote.mineCount : 0) || void 0,
             },
             {
               value: 'done',
@@ -368,46 +380,52 @@ export function GroupsPage({ go: e, params }) {
         )}
       </div>
       {!a && w}
-      <div className={a ? 'stack16 mt16' : 'grid3 mt16'}>
-        {cards.map((C) => (
-          <GroupCard key={C.id} g={C} go={e} />
-        ))}
-      </div>
-      {useRemoteList && remote.items.length < remote.total && (
-        <div className="center mt16">
-          <Button v="outline" onClick={loadMore} disabled={more}>
-            {more ? 'Loading…' : 'Show more'}
-          </Button>
-        </div>
-      )}
-      {!cards.length && (
-        <EmptyState
-          icon="users"
-          title={i === 'mine' ? "You haven't joined any groups" : 'No groups match'}
-          sub={
-            i === 'mine'
-              ? 'Join a live campaign or create your own group.'
-              : 'Try clearing filters.'
-          }
-          action={
-            <Button
-              onClick={() =>
+      {remote && remote.failed ? (
+        <p className="xs muted mt16">Groups could not be loaded.</p>
+      ) : (
+        <>
+          <div className={a ? 'stack16 mt16' : 'grid3 mt16'}>
+            {cards.map((C) => (
+              <GroupCard key={C.id} g={C} go={e} />
+            ))}
+          </div>
+          {usingApi && remote.items.length < remote.total && (
+            <div className="center mt16">
+              <Button v="outline" onClick={loadMore} disabled={more}>
+                {more ? 'Loading…' : 'Show more'}
+              </Button>
+            </div>
+          )}
+          {usingApi && !cards.length && (
+            <EmptyState
+              icon="users"
+              title={i === 'mine' ? "You haven't joined any groups" : 'No groups match'}
+              sub={
                 i === 'mine'
-                  ? s('live')
-                  : l({
-                      city: '',
-                      builder: '',
-                      type: '',
-                      size: '',
-                      discount: '',
-                      sort: 'progress',
-                    })
+                  ? 'Join a live campaign or create your own group.'
+                  : 'Try clearing filters.'
               }
-            >
-              {i === 'mine' ? 'Browse live groups' : 'Clear filters'}
-            </Button>
-          }
-        />
+              action={
+                <Button
+                  onClick={() =>
+                    i === 'mine'
+                      ? s('live')
+                      : l({
+                          city: '',
+                          builder: '',
+                          type: '',
+                          size: '',
+                          discount: '',
+                          sort: 'progress',
+                        })
+                  }
+                >
+                  {i === 'mine' ? 'Browse live groups' : 'Clear filters'}
+                </Button>
+              }
+            />
+          )}
+        </>
       )}
       <Modal
         open={m}
@@ -428,26 +446,100 @@ export function GroupsPage({ go: e, params }) {
 }
 export function GroupDetailPage({ go: e, params }) {
   var wn, Ui;
-  let { s: n, a, sel } = useApp(),
+  let { s: n, a, sel, toast } = useApp(),
     i = useNav(),
     s = useIsMobile(),
-    o = sel.group(params == null ? void 0 : params.id),
+    groupId = params == null ? void 0 : params.id,
+    inviteToken = (params && params.invite) || '',
+    [detail, setDetail] = useState(null),
+    [lookups, setLookups] = useState(null),
+    [phase, setPhase] = useState('loading'),
+    o = detail,
     [l, m] = useState(false),
     [h, c] = useState(false),
     [w, C] = useState(false),
     [x, p] = useState(false),
-    [N, f] = useState('overview');
-  if (!o)
+    [N, f] = useState('overview'),
+    fromApiBuyer = !!(n.session && n.session.fromApi && n.session.role === 'buyer'),
+    saving = useRef(false),
+    homeRef = useRef(n.guestHome),
+    [rates, setRates] = useState(null);
+  homeRef.current = n.guestHome;
+  useEffect(() => {
+    let live = true;
+    getCatalog()
+      .then((data) => {
+        if (live) setRates(data.rates || null);
+      })
+      .catch(() => {
+        if (live) setRates(null);
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (!fromApiBuyer) return undefined;
+    let current = true;
+    getBookings()
+      .then((data) => {
+        if (!current || !n.session) return;
+        a.adoptAcceptances(data.accepted);
+        a.adoptBookings((data.bookings || []).map((row) => asAppBooking(row, n.session.refId)));
+      })
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [fromApiBuyer]);
+  useEffect(() => {
+    let live = true;
+    setDetail(null);
+    setLookups(null);
+    setPhase('loading');
+    getGroup(groupId, inviteToken)
+      .then((data) => {
+        if (!live) return;
+        a.adoptGuestHome(mergeLookups(homeRef.current, data.lookups));
+        setDetail((data.groups && data.groups[0]) || null);
+        setLookups(data.lookups || null);
+        setPhase(data.groups && data.groups[0] ? 'ready' : 'missing');
+      })
+      .catch(() => {
+        if (live) {
+          setDetail(null);
+          setLookups(null);
+          setPhase('missing');
+        }
+      });
+    return () => {
+      live = false;
+    };
+  }, [groupId, inviteToken]);
+  if (phase === 'loading')
+    return (
+      <div className="page">
+        <PageHead go={e} title="Group" />
+      </div>
+    );
+  if (phase !== 'ready' || !o)
     return (
       <EmptyState
         title="Group not found"
         action={<Button onClick={() => e('groups')}>Back to groups</Button>}
       />
     );
-  let v = sel.prop(o.propertyId),
-    g = sel.proj(o.projectId),
-    S = sel.builder(o.builderId),
-    I = (wn = n.session) == null ? void 0 : wn.role,
+  let v = lookups && lookups.properties && lookups.properties[o.propertyId],
+    g = lookups && lookups.projects && lookups.projects[o.projectId],
+    S = lookups && lookups.builders && lookups.builders[o.builderId];
+  if (!v || !g || !S)
+    return (
+      <EmptyState
+        title="Group not found"
+        action={<Button onClick={() => e('groups')}>Back to groups</Button>}
+      />
+    );
+  let I = (wn = n.session) == null ? void 0 : wn.role,
     R = !!n.joined[o.id],
     M = !!n.accepted[o.id],
     U = ((Ui = n.session) == null ? void 0 : Ui.refId) === o.creatorId,
@@ -455,12 +547,12 @@ export function GroupDetailPage({ go: e, params }) {
     q = nextTier(o),
     re = maxTierTarget(o),
     Re = approvedTierIndex(o),
-    D = o.type !== 'Public' && !R && I !== 'admin' && I !== 'builder',
+    D = false,
     Be = n.bookings.find((Ue) => {
       var Ft;
       return Ue.groupId === o.id && Ue.buyerId === ((Ft = n.session) == null ? void 0 : Ft.refId);
     }),
-    tt = costBreakdown(currentPrice(o), v),
+    tt = costBreakdown(currentPrice(o), v, rates),
     Wt = ['Expired', 'Cancelled'].includes(o.status),
     Kt = () =>
       I === 'builder' ||
@@ -469,11 +561,41 @@ export function GroupDetailPage({ go: e, params }) {
       o.status === 'Completed' ||
       o.status === 'Draft' ? null : R ? (
         ['Offer confirmed', 'Booking in progress'].includes(o.status) && !M ? (
-          <Button v="emerald" icon="check" onClick={() => a.acceptOffer(o.id)}>
+          <Button
+            v="emerald"
+            icon="check"
+            onClick={() =>
+              i.requireBuyer(() => {
+                if (!fromApiBuyer) {
+                  a.acceptOffer(o.id);
+                  return;
+                }
+                if (saving.current) return;
+                saving.current = true;
+                acceptGroupOffer(o.id)
+                  .then(() => {
+                    a.markAccepted(o.id);
+                    toast('Offer accepted. You can now submit a booking request.');
+                  })
+                  .catch((error) => {
+                    toast((error && error.message) || 'Could not accept the offer', 'err');
+                  })
+                  .finally(() => {
+                    saving.current = false;
+                  });
+              }, 'Sign in to accept this offer')
+            }
+          >
             Accept confirmed offer
           </Button>
         ) : M && !Be ? (
-          <Button v="emerald" icon="file" onClick={() => p(true)}>
+          <Button
+            v="emerald"
+            icon="file"
+            onClick={() =>
+              i.requireBuyer(() => p(true), 'Sign in to request a booking')
+            }
+          >
             Submit booking request
           </Button>
         ) : Be ? (
@@ -534,8 +656,15 @@ export function GroupDetailPage({ go: e, params }) {
               <b>{formatINR(currentPrice(o))}</b>
               {' per unit (regular '}
               {formatINR(o.regular)}
-              {'). Offer valid until '}
-              <b>{formatDate(o.expiry)}</b>. Next steps: accept the offer, then submit a booking
+              {'). '}
+              {o.expiry ? (
+                <>
+                  {'Offer valid until '}
+                  <b>{formatDate(o.expiry)}</b>
+                  {'. '}
+                </>
+              ) : null}
+              Next steps: accept the offer, then submit a booking
               request. Each booking is subject to unit availability and the builder's agreement.
             </p>
           </div>
@@ -556,8 +685,9 @@ export function GroupDetailPage({ go: e, params }) {
             <p className="small">
               {'Approved offer '}
               {formatINR(currentPrice(o))}
-              {'. Members who have accepted can submit booking requests until '}
-              {formatDate(o.expiry)}.
+              {o.expiry
+                ? '. Members who have accepted can submit booking requests until ' + formatDate(o.expiry) + '.'
+                : '.'}
             </p>
           </div>
         </div>
@@ -619,7 +749,7 @@ export function GroupDetailPage({ go: e, params }) {
           <div>
             <h3>This group was cancelled</h3>
             <p className="small muted">
-              {((Ue = o.feed[0]) == null ? void 0 : Ue.text) ||
+              {((Ue = (o.feed || [])[0]) == null ? void 0 : Ue.text) ||
                 'The builder cancelled this campaign.'}
               {' No commitments or payments were made.'}
             </p>
@@ -739,9 +869,8 @@ export function GroupDetailPage({ go: e, params }) {
             {o.counts.verified}
             {' verified of '}
             {re}
-            {' target \xB7 max '}
-            {o.maxBuyers}
-            {' buyers'}
+            {' target'}
+            {o.maxBuyers ? ' \xB7 max ' + o.maxBuyers + ' buyers' : ''}
           </span>
         </div>
         <div className="mt12">
@@ -782,14 +911,14 @@ export function GroupDetailPage({ go: e, params }) {
           {
             value: 'feed',
             label: 'Updates',
-            count: o.feed.length,
+            count: (o.feed || []).length,
           },
           {
             value: 'members',
             label: 'Members',
-            count: o.members.length,
+            count: o.counts.interested,
           },
-          ...(o.invites && (R || U)
+          ...((R || U)
             ? [
                 {
                   value: 'invites',
@@ -814,14 +943,17 @@ export function GroupDetailPage({ go: e, params }) {
                 <p className="xs muted">
                   {'At '}
                   {Re >= 0 ? 'the current approved tier' : 'regular price'}
-                  {' \u2014 illustrative; rates vary by state.'}
+                  {'. Uses stored listing charges and platform GST and stamp-duty rates.'}
                 </p>
                 <div className="breakdown">
                   {[
                     ['Base price', tt.base],
-                    ['Additional charges (est.)', tt.charges],
-                    [`GST (${(tt.gstRate * 100).toFixed(0)}%, est.)`, tt.gst],
-                    ['Stamp duty & registration (\u22487%)', tt.stamp],
+                    ['Additional charges', tt.charges],
+                    [`GST (${(tt.gstRate * 100).toFixed(2).replace(/\.00$/, '')}%)`, tt.gst],
+                    [
+                      `Stamp duty & registration (${((tt.stampRate || 0) * 100).toFixed(2).replace(/\.00$/, '')}%)`,
+                      tt.stamp,
+                    ],
                   ].map(([Ue, Ft]) => (
                     <div key={Ue} className="row between">
                       <span className="muted small">{Ue}</span>
@@ -837,7 +969,7 @@ export function GroupDetailPage({ go: e, params }) {
               <Card>
                 <h3>{'Group rules & terms'}</h3>
                 <ul className="rules">
-                  <li>{o.conditions}</li>
+                  {o.conditions ? <li>{o.conditions}</li> : null}
                   <li>
                     Joining records a non-binding expression of interest. No payment is collected to
                     join.
@@ -848,15 +980,11 @@ export function GroupDetailPage({ go: e, params }) {
                     platform.
                   </li>
                   <li>
-                    {'Offer expiry: '}
-                    {formatDate(o.expiry)}
-                    {'. Group closing date: '}
+                    {o.expiry ? 'Offer expiry: ' + formatDate(o.expiry) + '. ' : ''}
+                    {'Group closing date: '}
                     {formatDate(o.closing)}.
                   </li>
-                  <li>
-                    Ekatra does not guarantee legal title, construction quality, financing or
-                    purchase completion.
-                  </li>
+                  {o.disclaimer ? <li>{o.disclaimer}</li> : null}
                 </ul>
               </Card>
               <Card>
@@ -872,13 +1000,13 @@ export function GroupDetailPage({ go: e, params }) {
                     </div>
                   </div>
                 </div>
-                <p className="small muted mt8">{o.desc}</p>
+                {o.desc ? <p className="small muted mt8">{o.desc}</p> : null}
               </Card>
             </div>
           </div>
         )}
         {N === 'feed' && <GroupFeed g={o} />}
-        {N === 'members' && <GroupMembers g={o} priv={D} />}
+        {N === 'members' && <GroupMembers g={o} priv={D} invite={inviteToken} />}
         {N === 'invites' && <GroupInvites g={o} onInvite={() => c(true)} />}
       </div>
       {s && Kt() && (
@@ -897,7 +1025,7 @@ export function GroupDetailPage({ go: e, params }) {
           {Kt()}
         </div>
       )}
-      <JoinGroupModal open={l} onClose={() => m(false)} g={o} go={e} />
+      <JoinGroupModal open={l} onClose={() => m(false)} g={o} go={e} invite={inviteToken} />
       <InviteModal open={h} onClose={() => c(false)} g={o} />
       <ConfirmDialog
         open={w}
@@ -960,7 +1088,7 @@ function GroupFeed({ g }) {
         </Notice>
       )}
       <div className="feed">
-        {g.feed.map((h) => (
+        {(g.feed || []).map((h) => (
           <div key={h.id} className={'feed-item feed-' + h.type}>
             <span className="feed-ic">
               <Icon n={o[h.type] || 'info'} s={15} />
@@ -995,15 +1123,39 @@ function GroupFeed({ g }) {
             </div>
           </div>
         ))}
-        {!g.feed.length && <EmptyState icon="chat" title="No updates yet" />}
+        {!(g.feed || []).length && <EmptyState icon="chat" title="No updates yet" />}
       </div>
     </Card>
   );
 }
-function GroupMembers({ g, priv }) {
+function GroupMembers({ g, priv, invite }) {
   var o;
-  let { s: n, sel } = useApp(),
-    a = (o = n.session) == null ? void 0 : o.role;
+  let { s: n } = useApp(),
+    a = (o = n.session) == null ? void 0 : o.role,
+    [rows, setRows] = useState([]),
+    [total, setTotal] = useState(0),
+    [phase, setPhase] = useState('loading');
+  useEffect(() => {
+    if (priv) return undefined;
+    let live = true;
+    setPhase('loading');
+    getGroupMembers(g.id, 0, invite || '')
+      .then((data) => {
+        if (!live) return;
+        setRows(data.members || []);
+        setTotal(data.total || 0);
+        setPhase('ready');
+      })
+      .catch(() => {
+        if (!live) return;
+        setRows([]);
+        setTotal(0);
+        setPhase('failed');
+      });
+    return () => {
+      live = false;
+    };
+  }, [g.id, priv, invite]);
   if (priv)
     return (
       <Card>
@@ -1014,19 +1166,7 @@ function GroupMembers({ g, priv }) {
         />
       </Card>
     );
-  let i = (l, m) => {
-      let h = sel.buyer(l);
-      return m < g.counts.confirmed
-        ? 'Confirmed booking'
-        : m < g.counts.bookingReq
-          ? 'Booking requested'
-          : m < g.counts.accepted
-            ? 'Accepted offer'
-            : h != null && h.verified
-              ? 'Verified'
-              : 'Pending verification';
-    },
-    s = Math.max(0, g.counts.interested - g.members.length);
+  let extra = Math.max(0, total - rows.length);
   return (
     <Card>
       <div className="grid5 member-kpis">
@@ -1034,8 +1174,8 @@ function GroupMembers({ g, priv }) {
           ['Expressions of interest', g.counts.interested],
           ['Verified buyers', g.counts.verified],
           ['Pending verification', g.counts.interested - g.counts.verified],
-          ['Accepted offer', g.counts.accepted],
-          ['Confirmed bookings', g.counts.confirmed],
+          ['Accepted offer', g.counts.accepted || 0],
+          ['Confirmed bookings', g.counts.confirmed || 0],
         ].map(([l, m]) => (
           <div key={l}>
             <b>{m}</b>
@@ -1052,59 +1192,37 @@ function GroupMembers({ g, priv }) {
           'Builders see contact details only for buyers who consented, in Buyer Interests.'}
       </p>
       <div className="member-list">
-        {g.members.map((l, m) => {
-          var C, x;
-          let h = sel.buyer(l);
-          if (!h) return null;
-          let c = ((C = n.session) == null ? void 0 : C.refId) === l,
-            w = i(l, m);
-          return (
-            <div key={l} className="member">
-              <Avatar name={h.name} size={36} />
+        {phase === 'loading' && <p className="xs muted">Loading members</p>}
+        {phase === 'failed' && <p className="xs muted">Members could not be loaded.</p>}
+        {phase === 'ready' &&
+          rows.map((row, m) => (
+            <div key={row.display_name + m} className="member">
+              <Avatar name={row.display_name} size={36} />
               <div className="flex1">
-                <b className="small">
-                  {c
-                    ? 'You'
-                    : h.name.split(' ')[0] +
-                      ' ' +
-                      (((x = h.name.split(' ')[1]) == null ? void 0 : x[0]) || '') +
-                      '.'}
-                </b>
-                {g.creatorId === l && <span className="xs text-gold">{' \xB7 Organiser'}</span>}
-                <div className="xs muted">
-                  {'Joined '}
-                  {m < 3 ? 'early' : 'recently'}
-                </div>
+                <b className="small">{row.is_you ? 'You' : row.display_name}</b>
+                {row.is_organiser && <span className="xs text-gold">{' \xB7 Organiser'}</span>}
+                <div className="xs muted">{row.joined_on ? 'Joined ' + row.joined_on : 'Joined'}</div>
               </div>
               <Badge
                 tone={
-                  w === 'Confirmed booking'
+                  row.status === 'Confirmed booking'
                     ? 'emerald'
-                    : w === 'Verified'
+                    : row.status === 'Verified'
                       ? 'blue'
-                      : w === 'Pending verification'
+                      : row.status === 'Pending verification'
                         ? 'amber'
                         : 'navy'
                 }
               >
-                {w}
+                {row.status}
               </Badge>
             </div>
-          );
-        })}
-        {s > 0 && (
+          ))}
+        {phase === 'ready' && !rows.length && <EmptyState icon="users" title="No members stored yet" />}
+        {extra > 0 && (
           <div className="member muted small">
-            <span
-              className="avatar av0"
-              style={{
-                width: 36,
-                height: 36,
-              }}
-            >
-              +{s}
-            </span>
-            {s}
-            {' more members (hidden by their privacy settings)'}
+            {extra}
+            {' more members on the next page'}
           </div>
         )}
       </div>
@@ -1112,6 +1230,25 @@ function GroupMembers({ g, priv }) {
   );
 }
 function GroupInvites({ g, onInvite }) {
+  let [rows, setRows] = useState([]),
+    [phase, setPhase] = useState('loading');
+  useEffect(() => {
+    let live = true;
+    getGroupInvites(g.id)
+      .then((data) => {
+        if (!live) return;
+        setRows(data.invites || []);
+        setPhase('ready');
+      })
+      .catch(() => {
+        if (!live) return;
+        setRows([]);
+        setPhase('failed');
+      });
+    return () => {
+      live = false;
+    };
+  }, [g.id]);
   return (
     <Card>
       <div className="row between">
@@ -1121,11 +1258,13 @@ function GroupInvites({ g, onInvite }) {
         </Button>
       </div>
       <div className="stack8 mt12">
-        {(g.invites || []).map((n, r) => (
-          <div key={r} className="row gap12 invite-row">
-            <Icon n={n.via === 'Email' ? 'mail' : n.via === 'WhatsApp' ? 'chat' : 'link'} s={17} />
-            <span className="flex1 small">{n.to}</span>
-            <span className="xs muted">{n.via}</span>
+        {phase === 'loading' && <p className="xs muted">Loading invitations</p>}
+        {phase === 'failed' && <p className="xs muted">Invitations could not be loaded.</p>}
+        {rows.map((n) => (
+          <div key={n.id} className="row gap12 invite-row">
+            <Icon n={n.channel === 'Email' ? 'mail' : n.channel === 'WhatsApp' ? 'chat' : 'link'} s={17} />
+            <span className="flex1 small">{n.recipient}</span>
+            <span className="xs muted">{n.channel}</span>
             <Badge
               tone={n.status === 'Joined' ? 'emerald' : n.status === 'Opened' ? 'blue' : 'grey'}
             >
@@ -1133,12 +1272,12 @@ function GroupInvites({ g, onInvite }) {
             </Badge>
           </div>
         ))}
-        {!(g.invites || []).length && <EmptyState icon="share" title="No invitations sent yet" />}
+        {phase === 'ready' && !rows.length && <EmptyState icon="share" title="No invitations sent yet" />}
       </div>
     </Card>
   );
 }
-export function JoinGroupModal({ open: e, onClose: t, g: n, go }) {
+export function JoinGroupModal({ open: e, onClose: t, g: n, go, invite }) {
   var Re;
   let { s: a, a: i, sel, toast } = useApp(),
     l = ((Re = a.session) == null ? void 0 : Re.role) === 'buyer' ? sel.me() : null,
@@ -1181,7 +1320,7 @@ export function JoinGroupModal({ open: e, onClose: t, g: n, go }) {
       }),
       U(n.counts.verified));
   }, [e]);
-  let z = ['Group', 'Property', 'Pricing terms', 'Your details', 'Confirm', 'Verify', 'Done'],
+  let z = ['Group', 'Property', 'Pricing terms', 'Your details', 'Confirm', 'Done'],
     q = () => {
       if (c === 2 && !(I.a && I.b)) {
         N({
@@ -1200,16 +1339,10 @@ export function JoinGroupModal({ open: e, onClose: t, g: n, go }) {
         )
           return;
       }
-      if (c === 5) {
-        if (f !== '123456') {
-          N({
-            code: 'Incorrect code. Use 123456 in this prototype.',
-          });
-          return;
-        }
+      if (c === 4) {
         S(true);
         if (fromApi) {
-          submitJoin(n.id, joinKey.current)
+          submitJoin(n.id, joinKey.current, invite || '')
             .then((data) => {
               let home = a.guestHome || {
                 properties: {},
@@ -1234,7 +1367,7 @@ export function JoinGroupModal({ open: e, onClose: t, g: n, go }) {
               });
               i.adoptMemberships([...Object.keys(a.joined || {}), n.id]);
               S(false);
-              w(6);
+              w(5);
             })
             .catch((err) => {
               S(false);
@@ -1247,7 +1380,7 @@ export function JoinGroupModal({ open: e, onClose: t, g: n, go }) {
         setTimeout(() => {
           i.joinGroup(n.id, C);
           S(false);
-          w(6);
+          w(5);
         }, 700);
         return;
       }
@@ -1259,24 +1392,22 @@ export function JoinGroupModal({ open: e, onClose: t, g: n, go }) {
       open={e}
       onClose={t}
       wide={true}
-      title={c < 6 ? 'Join group buying' : 'Expression of interest submitted'}
+      title={c < 5 ? 'Join group buying' : 'Expression of interest submitted'}
       sub={n.name}
       footer={
-        c < 6 ? (
+        c < 5 ? (
           <>
             <Button v="ghost" onClick={() => (c ? w(c - 1) : t())}>
               {c ? 'Back' : 'Cancel'}
             </Button>
             <Button
-              v={c === 5 ? 'emerald' : 'primary'}
+              v={c === 4 ? 'emerald' : 'primary'}
               onClick={q}
-              disabled={g || (c === 5 && f.length < 6)}
+              disabled={g}
             >
               {g ? (
                 <Spinner />
               ) : c === 4 ? (
-                'Confirm & verify'
-              ) : c === 5 ? (
                 'Submit expression of interest'
               ) : (
                 'Continue'
@@ -1358,7 +1489,7 @@ export function JoinGroupModal({ open: e, onClose: t, g: n, go }) {
                 ['Possession', m.possession],
                 ['Status', m.status],
                 ['Builder', h.name],
-                ['RERA (sample)', sel.proj(m.projectId).rera],
+                ['RERA', sel.proj(m.projectId).rera],
               ].map(([D, Be]) => (
                 <div key={D}>
                   <span className="xs muted">{D}</span>
@@ -1538,41 +1669,18 @@ export function JoinGroupModal({ open: e, onClose: t, g: n, go }) {
             </Notice>
           </div>
         )}
-        {c === 5 && (
-          <div className="stack12 center-col">
-            <span className="stat-ic ic-emerald lg">
-              <Icon n="phone" s={22} />
-            </span>
-            <h3>Verify your phone</h3>
-            <p className="small muted">
-              {'Enter the 6-digit code sent to '}
-              {C.phone}. Only verified buyers count toward tiers.
-            </p>
-            <Notice tone="info">
-              {'Simulated \u2014 use '}
-              <b>123456</b>.
-            </Notice>
-            <OtpInput
-              value={f}
-              onChange={(D) => {
-                (v(D), N({}));
-              }}
-            />
-            {p.code && (
-              <div className="form-err">
-                <Icon n="alert" s={15} />
-                {p.code}
-              </div>
-            )}
-            <button
-              className="link small"
-              onClick={() => toast('Code re-sent (simulated)', 'info')}
-            >
-              Resend code
-            </button>
+        {p.code && c === 4 && (
+          <div className="form-err">
+            <Icon n="alert" s={15} />
+            {p.code}
           </div>
         )}
-        {c === 6 && <JoinSuccess g={sel.group(n.id)} before={M} />}
+        {c === 5 && (
+          <JoinSuccess
+            g={(a.guestHome && a.guestHome.groups && a.guestHome.groups[n.id]) || n}
+            before={M}
+          />
+        )}
       </div>
     </Modal>
   );
@@ -1613,9 +1721,19 @@ function JoinSuccess({ g, before }) {
   );
 }
 function BookingRequestModal({ open: e, onClose: t, g, p }) {
-  let { a } = useApp(),
+  let { s: state, a, toast } = useApp(),
+    fromApi = !!(state.session && state.session.fromApi && state.session.role === 'buyer'),
     [i, s] = useState(''),
-    o = ['A-0604', 'A-1203', 'B-0907', 'B-1502', 'A-2101'];
+    [busy, setBusy] = useState(false),
+    key = useRef(''),
+    o = (p && p.units) || [];
+  useEffect(() => {
+    if (!e) return;
+    key.current =
+      typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'book' + Date.now();
+    s('');
+    setBusy(false);
+  }, [e]);
   return (
     <Modal
       open={e}
@@ -1629,9 +1747,30 @@ function BookingRequestModal({ open: e, onClose: t, g, p }) {
           </Button>
           <Button
             v="emerald"
-            disabled={!i}
+            disabled={!i || busy || !o.length}
             onClick={() => {
-              (a.requestBooking(g.id, i), t());
+              if (!fromApi) {
+                a.requestBooking(g.id, i);
+                t();
+                return;
+              }
+              if (busy) return;
+              setBusy(true);
+              requestStoredBooking(g.id, i, key.current)
+                .then((data) => {
+                  a.rememberGroupStatus(g.id, data.group_status);
+                  return getBookings();
+                })
+                .then((data) => {
+                  a.adoptAcceptances(data.accepted);
+                  a.adoptBookings((data.bookings || []).map((row) => asAppBooking(row, state.session.refId)));
+                  toast('Booking request submitted to the builder. No payment has been taken.');
+                  t();
+                })
+                .catch((error) => {
+                  toast((error && error.message) || 'Could not submit the booking', 'err');
+                  setBusy(false);
+                });
             }}
           >
             Submit request
@@ -1641,13 +1780,17 @@ function BookingRequestModal({ open: e, onClose: t, g, p }) {
     >
       <div className="stack16">
         <Field label="Preferred unit (subject to availability)">
-          <div className="slot-grid">
-            {o.map((l) => (
-              <button key={l} className={cx('slot', i === l && 'on')} onClick={() => s(l)}>
-                {l}
-              </button>
-            ))}
-          </div>
+          {o.length ? (
+            <div className="slot-grid">
+              {o.map((l) => (
+                <button key={l} className={cx('slot', i === l && 'on')} onClick={() => s(l)}>
+                  {l}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <p className="xs muted">No units stored for this listing.</p>
+          )}
         </Field>
         <div className="breakdown">
           <div className="row between">
@@ -1668,18 +1811,36 @@ function BookingRequestModal({ open: e, onClose: t, g, p }) {
   );
 }
 function InviteModal({ open: e, onClose: t, g }) {
-  let { a, toast } = useApp(),
+  let { toast } = useApp(),
     [i, s] = useState(''),
     [o, l] = useState('WhatsApp'),
     [m, h] = useState(''),
-    c = `https://ekatra.example/join/${g.id}`,
-    w = `Join me on Ekatra: "${g.name}". ${g.counts.verified} verified buyers so far \u2014 more buyers unlock better builder-approved prices. Joining is free and non-binding. ${c}`;
+    [link, setLink] = useState(''),
+    [busy, setBusy] = useState(false),
+    origin = typeof window !== 'undefined' ? window.location.origin : '',
+    w = `Join me on Ekatra: "${g.name}". ${g.counts.verified} verified buyers so far. Joining is free and non-binding.`;
+  let store = async (channel, recipient) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      let data = await createGroupInvite(g.id, channel, recipient);
+      let next = `${origin}/?group=${encodeURIComponent(g.id)}&invite=${encodeURIComponent(data.token || '')}`;
+      setLink(next);
+      s('');
+      h('');
+      toast('Invitation stored. Share the join link with the recipient.');
+    } catch (err) {
+      toast((err && err.message) || 'Could not store this invitation', 'err');
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <Modal
       open={e}
       onClose={t}
       title="Invite members"
-      sub={'Invitations are simulated \u2014 nothing is actually sent.'}
+      sub="The invitation is stored. Messages are not sent from this screen."
     >
       <Tabs
         tabs={['WhatsApp', 'Email', 'Copy link']}
@@ -1695,24 +1856,28 @@ function InviteModal({ open: e, onClose: t, g }) {
               <input
                 className="input"
                 readOnly={true}
-                value={c}
+                value={link || 'Store a copy-link invitation to get a join URL'}
                 onFocus={(p) => p.target.select()}
               />
               <Button
                 icon="copy"
-                onClick={() => {
+                disabled={busy}
+                onClick={async () => {
+                  if (!link) {
+                    await store('Link', 'Shared link');
+                    return;
+                  }
                   try {
-                    navigator.clipboard.writeText(c).then(
+                    navigator.clipboard.writeText(link).then(
                       () => toast('Invitation link copied'),
                       () => toast('Copy blocked \u2014 select the link manually', 'err'),
                     );
                   } catch {
                     toast('Copy blocked \u2014 select the link manually', 'err');
                   }
-                  a.invite(g.id, 'Shared link', 'Link');
                 }}
               >
-                Copy
+                {link ? 'Copy' : 'Create link'}
               </Button>
             </div>
           </>
@@ -1743,6 +1908,7 @@ function InviteModal({ open: e, onClose: t, g }) {
             </div>
             <Button
               icon={o === 'Email' ? 'mail' : 'send'}
+              disabled={busy}
               onClick={() => {
                 if (o === 'Email' && !/^\S+@\S+\.\S+$/.test(i)) {
                   h('Enter a valid email');
@@ -1752,77 +1918,153 @@ function InviteModal({ open: e, onClose: t, g }) {
                   h('Enter a valid mobile number');
                   return;
                 }
-                (a.invite(g.id, i, o), s(''), h(''));
+                store(o, i);
               }}
             >
-              {'Send via '}
+              {'Store '}
               {o}
+              {' invitation'}
             </Button>
+            {link && (
+              <p className="xs muted">
+                Join link:
+                {' '}
+                {link}
+              </p>
+            )}
           </>
         )}
       </div>
-      {(g.invites || []).length > 0 && (
-        <>
-          <div className="divider">
-            <span>Invitation status</span>
-          </div>
-          <div className="stack8">
-            {g.invites.slice(0, 5).map((p, N) => (
-              <div key={N} className="row gap8 small">
-                <Icon
-                  n={p.via === 'Email' ? 'mail' : p.via === 'WhatsApp' ? 'chat' : 'link'}
-                  s={15}
-                />
-                <span className="flex1">{p.to}</span>
-                <Badge
-                  tone={p.status === 'Joined' ? 'emerald' : p.status === 'Opened' ? 'blue' : 'grey'}
-                >
-                  {p.status}
-                </Badge>
-              </div>
-            ))}
-          </div>
-        </>
-      )}
     </Modal>
   );
 }
+const localDay = (shift = 0) => {
+  let d = new Date();
+  d.setDate(d.getDate() + shift);
+  let month = String(d.getMonth() + 1).padStart(2, '0'),
+    day = String(d.getDate()).padStart(2, '0');
+  return d.getFullYear() + '-' + month + '-' + day;
+};
+const LIVE_OFFER = {
+  Open: true,
+  'Interest received': true,
+  'Minimum target reached': true,
+  'Offer pending builder confirmation': true,
+  'Offer confirmed': true,
+};
 export function CreateGroupPage({ go: e, params }) {
-  let { s: n, a, sel } = useApp(),
-    i = useIsMobile(),
-    s = sel.publicProps(),
+  let { s: n, a, toast } = useApp(),
+    nav = useNav(),
+    wanted = (params == null ? void 0 : params.propertyId) || '',
     [o, l] = useState({
       name: '',
-      propertyId: (params == null ? void 0 : params.propertyId) || '',
+      propertyId: wanted,
       config: '',
       target: 10,
-      closing: '2027-01-15',
+      closing: localDay(14),
       invite: 'WhatsApp',
       desc: '',
       type: 'Public',
     }),
     [m, h] = useState({}),
     [c, w] = useState(null),
-    C = o.propertyId && sel.prop(o.propertyId),
-    x = C && n.groups.find((g) => g.propertyId === C.id && g.type === 'Public' && g.tiers.length),
-    p = [...new Set(s.map((g) => g.projectId))],
-    [N, f] = useState(C ? C.projectId : ''),
-    v = () => {
-      let g = {};
-      if (
-        (o.name.trim().length < 4 && (g.name = 'Give your group a name (4+ characters)'),
-        o.propertyId || (g.propertyId = 'Choose a property'),
-        (+o.target < 3 || +o.target > 50) && (g.target = 'Target must be between 3 and 50'),
-        o.closing <= '2026-11-22' && (g.closing = 'Closing date must be in the future'),
-        h(g),
-        Object.keys(g).length)
-      )
-        return;
-      let S = a.createGroup(o);
-      w(S);
+    [listings, setListings] = useState([]),
+    [lookups, setLookups] = useState({ properties: {}, groups: {}, projects: {}, builders: {} }),
+    [phase, setPhase] = useState('loading'),
+    [busy, setBusy] = useState(false),
+    createKey = useRef(''),
+    homeRef = useRef(n.guestHome);
+  homeRef.current = n.guestHome;
+  useEffect(() => {
+    createKey.current =
+      typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'create' + Date.now();
+  }, []);
+  useEffect(() => {
+    let live = true;
+    setPhase('loading');
+    (async () => {
+      try {
+        let offset = 0,
+          total = 1,
+          rows = [],
+          bag = homeRef.current || { properties: {}, groups: {}, projects: {}, builders: {} };
+        while (offset < total) {
+          let data = await getListings({ offset });
+          if (!live) return;
+          bag = mergeLookups(bag, data.lookups);
+          rows = rows.concat(data.listings || []);
+          total = data.total || 0;
+          offset += (data.listings || []).length;
+          if (!(data.listings || []).length) break;
+        }
+        a.adoptGuestHome(bag);
+        setLookups(bag);
+        setListings(rows);
+        if (wanted) {
+          let found = rows.find((item) => item.id === wanted);
+          if (found) {
+            l((current) => ({
+              ...current,
+              propertyId: found.id,
+              config: found.config || '',
+            }));
+          }
+        }
+        setPhase('ready');
+      } catch {
+        if (live) setPhase('missing');
+      }
+    })();
+    return () => {
+      live = false;
     };
+  }, [wanted]);
+  let C = o.propertyId && lookups.properties && lookups.properties[o.propertyId],
+    offer = C && C.groupId && lookups.groups && lookups.groups[C.groupId],
+    x = offer && offer.type === 'Public' && LIVE_OFFER[offer.status] && (offer.tiers || []).length,
+    p = [...new Set(listings.map((g) => g.projectId))],
+    [N, f] = useState(''),
+    fromApiBuyer = !!(n.session && n.session.fromApi && n.session.role === 'buyer');
+  useEffect(() => {
+    if (C && C.projectId) f(C.projectId);
+  }, [C && C.projectId]);
+  let v = () => {
+    let g = {};
+    if (
+      (o.name.trim().length < 4 && (g.name = 'Give your group a name (4+ characters)'),
+      o.propertyId || (g.propertyId = 'Choose a property'),
+      (+o.target < 3 || +o.target > 50) && (g.target = 'Target must be between 3 and 50'),
+      o.closing <= localDay(0) && (g.closing = 'Closing date must be in the future'),
+      h(g),
+      Object.keys(g).length)
+    )
+      return;
+    if (!fromApiBuyer) {
+      nav.requireBuyer(() => {}, 'Sign in to create a group');
+      return;
+    }
+    if (busy) return;
+    setBusy(true);
+    submitCreate({
+      name: o.name.trim(),
+      propertyId: o.propertyId,
+      target: +o.target,
+      closing: o.closing,
+      description: o.desc,
+      groupType: o.type === 'Public' ? 'Public' : 'Private',
+      idempotencyKey: createKey.current,
+    })
+      .then((created) => {
+        a.adoptGuestHome(mergeLookups(homeRef.current, created.lookups));
+        w(created);
+      })
+      .catch((error) => {
+        toast((error && error.message) || 'Could not create this group', 'err');
+      })
+      .finally(() => setBusy(false));
+  };
   if (c) {
-    let g = sel.group(c);
+    let g = c;
     return (
       <div className="page narrow">
         <Card>
@@ -1841,7 +2083,7 @@ export function CreateGroupPage({ go: e, params }) {
               <Button
                 onClick={() =>
                   e('group', {
-                    id: c,
+                    id: g.id,
                   })
                 }
               >
@@ -1854,6 +2096,19 @@ export function CreateGroupPage({ go: e, params }) {
       </div>
     );
   }
+  if (phase === 'loading')
+    return (
+      <div className="page narrow">
+        <PageHead go={e} title="Create a group" />
+      </div>
+    );
+  if (phase !== 'ready')
+    return (
+      <EmptyState
+        title="Listings could not be loaded"
+        action={<Button onClick={() => e('groups')}>Back to groups</Button>}
+      />
+    );
   return (
     <div className="page narrow">
       <PageHead
@@ -1901,10 +2156,13 @@ export function CreateGroupPage({ go: e, params }) {
                   value: '',
                   label: 'Select project',
                 },
-                ...p.map((g) => ({
-                  value: g,
-                  label: sel.proj(g).name + ' \xB7 ' + sel.proj(g).locality,
-                })),
+                ...p.map((g) => {
+                  let project = lookups.projects && lookups.projects[g];
+                  return {
+                    value: g,
+                    label: project ? project.name + ' \xB7 ' + project.locality : g,
+                  };
+                }),
               ]}
             />
             <Select
@@ -1913,11 +2171,11 @@ export function CreateGroupPage({ go: e, params }) {
               error={m.propertyId}
               value={o.propertyId}
               onChange={(g) => {
-                var S;
+                let chosen = lookups.properties && lookups.properties[g.target.value];
                 return l({
                   ...o,
                   propertyId: g.target.value,
-                  config: ((S = sel.prop(g.target.value)) == null ? void 0 : S.config) || '',
+                  config: (chosen && chosen.config) || '',
                 });
               }}
               options={[
@@ -1925,7 +2183,7 @@ export function CreateGroupPage({ go: e, params }) {
                   value: '',
                   label: N ? 'Select property' : 'Select a project first',
                 },
-                ...s
+                ...listings
                   .filter((g) => !N || g.projectId === N)
                   .map((g) => ({
                     value: g.id,
@@ -1940,7 +2198,7 @@ export function CreateGroupPage({ go: e, params }) {
               <div className="flex1">
                 <b className="small">{C.title}</b>
                 <div className="xs muted">
-                  {sel.builder(C.builderId).name}
+                  {((lookups.builders && lookups.builders[C.builderId]) || {}).name}
                   {' \xB7 '}
                   {formatPrice(C.price)}
                 </div>
@@ -2067,7 +2325,7 @@ export function CreateGroupPage({ go: e, params }) {
             <Button v="ghost" onClick={() => e('groups')}>
               Cancel
             </Button>
-            <Button onClick={v}>Create group</Button>
+            <Button onClick={v}>{busy ? 'Creating…' : 'Create group'}</Button>
           </div>
         </div>
       </Card>

@@ -1,9 +1,17 @@
 // @ts-nocheck
 // Buyer-facing pages: explore, property detail, dashboard and account.
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { asAppBooking, getBookings } from '../api/bookings';
+import { getAdminNotifications, markAdminNotifications } from '../api/admin';
+import { getBuilderNotifications, markBuilderNotifications } from '../api/builder';
+import { getNotifications, markNotifications } from '../api/notifications';
 import { getDashboard } from '../api/dashboard';
-import { getListings } from '../api/listings';
-import { AMENITIES, CATEGORIES, CITIES, LOCALITIES } from '../data/seed';
+import { createEnquiry } from '../api/enquiries';
+import { getHome } from '../api/home';
+import { getCompareCards, getListings, getSavedCards, recordRecentView } from '../api/listings';
+import { getCatalog, getPublicMedia, publicMediaSrc } from '../api/catalog';
+import { defaultPropertyPhoto } from '../data/photos';
+import { getNotificationTemplates } from '../api/notifications';
 import {
   approvedTierIndex,
   costBreakdown,
@@ -13,6 +21,7 @@ import {
   maxTierTarget,
   nextTier,
   useApp,
+  asBuilderNote,
 } from '../state/AppState';
 import { useNav } from '../state/nav';
 import {
@@ -31,7 +40,6 @@ import {
   Notice,
   PageHead,
   ProgressBar,
-  PropertyArt,
   SectionHead,
   Select,
   Skeleton,
@@ -47,7 +55,8 @@ import {
 } from '../components/ui';
 import { GroupCounts, PropertyCard, PropertyImage, TierLadder } from '../components/cards';
 import { JoinGroupModal } from './groups';
-import { changePassword, updateAccount } from '../api/identity';
+import { apiBaseUrl } from '../config';
+import { changePassword, updateAccount, uploadPhoto, verifyMobileOtp } from '../api/identity';
 export function BuyerDashboard({ go: e }) {
   let { s: t, a: actions, sel } = useApp(),
     r = useIsMobile(),
@@ -91,11 +100,11 @@ export function BuyerDashboard({ go: e }) {
     activeCount = usingApi ? dash.active : o.filter(isGroupLive).length,
     savedCount = usingApi ? dash.savedCount : apiEmpty ? 0 : t.favs.length,
     savedCards = usingApi ? dash.saved : apiEmpty ? [] : null,
-    m = fromApi
-      ? []
-      : t.visits.filter(
-          (c) => c.buyerId === a.id && ['Confirmed', 'Requested', 'Rescheduled'].includes(c.status),
-        ),
+    buyerKey = a && (a.refId || a.id),
+    m = t.visits.filter(
+      (c) => c.buyerId === buyerKey && ['Confirmed', 'Requested', 'Rescheduled'].includes(c.status),
+    ),
+    recentCards = usingApi ? dash.recent || [] : [],
     h = usingApi
       ? dash.recommendations
       : apiEmpty
@@ -104,7 +113,7 @@ export function BuyerDashboard({ go: e }) {
             .publicProps()
             .filter((c) => (a.prefs || []).includes(c.category) && !t.favs.includes(c.id))
             .slice(0, r ? 4 : 3),
-    notes = fromApi ? [] : t.notifs.buyer.slice(0, 4);
+    notes = fromApi ? (t.builderNotes || []).slice(0, 4) : [];
   return (
     <div className="page">
       <div className="welcome">
@@ -268,11 +277,11 @@ export function BuyerDashboard({ go: e }) {
                       </span>
                     </div>
                     <div className="flex1">
-                      <b className="small">{sel.proj(w.projectId).name}</b>
+                      <b className="small">{c.projectName || (w && sel.proj(w.projectId).name) || ''}</b>
                       <div className="xs muted">
                         {c.slot}
                         {' \xB7 '}
-                        {w.locality}
+                        {c.locality || (w && w.locality) || ''}
                       </div>
                     </div>
                     <Badge>{c.status}</Badge>
@@ -365,9 +374,7 @@ export function BuyerDashboard({ go: e }) {
       <div className="mt24">
         <SectionHead title="Recently viewed" />
         <div className="hscroll">
-          {t.recent
-            .map((c) => sel.prop(c))
-            .filter(Boolean)
+          {(usingApi ? recentCards : t.recent.map((c) => sel.prop(c)).filter(Boolean))
             .map((c) => (
               <div
                 key={c.id}
@@ -413,11 +420,18 @@ const EMPTY_FILTERS = {
   minInterested: '',
   maxGroupMin: '',
 };
+const mergeBag = (base, extra) => {
+  let out = { ...(base || {}) };
+  Object.entries(extra || {}).forEach(([id, row]) => {
+    out[id] = { ...(out[id] || {}), ...row };
+  });
+  return out;
+};
 const mergeLookups = (base, extra) => ({
-  properties: { ...((base && base.properties) || {}), ...(extra.properties || {}) },
-  groups: { ...((base && base.groups) || {}), ...(extra.groups || {}) },
-  projects: { ...((base && base.projects) || {}), ...(extra.projects || {}) },
-  builders: { ...((base && base.builders) || {}), ...(extra.builders || {}) },
+  properties: mergeBag(base && base.properties, extra.properties),
+  groups: mergeBag(base && base.groups, extra.groups),
+  projects: mergeBag(base && base.projects, extra.projects),
+  builders: mergeBag(base && base.builders, extra.builders),
 });
 export function ExplorePage({ go: e, params }) {
   let { s: n, a: actions, sel } = useApp(),
@@ -434,8 +448,28 @@ export function ExplorePage({ go: e, params }) {
     [remote, setRemote] = useState(null),
     [loading, setLoading] = useState(true),
     [more, setMore] = useState(false),
+    [cities, setCities] = useState([]),
+    [builders, setBuilders] = useState([]),
     homeRef = useRef(n.guestHome);
   homeRef.current = n.guestHome;
+  useEffect(() => {
+    let live = true;
+    getHome()
+      .then((data) => {
+        if (!live) return;
+        setCities(data.cities || []);
+        setBuilders(data.builders || []);
+        actions.adoptGuestHome(mergeLookups(homeRef.current, data.lookups));
+      })
+      .catch(() => {
+        if (!live) return;
+        setCities([]);
+        setBuilders([]);
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
   useEffect(() => {
     let g = setTimeout(() => setSearch(i.text), 300);
     return () => clearTimeout(g);
@@ -503,13 +537,15 @@ export function ExplorePage({ go: e, params }) {
           total: data.total,
           items: data.listings,
           localities: data.localities,
+          categories: data.categories || [],
+          amenities: data.amenities || [],
         });
         actions.adoptGuestHome(mergeLookups(homeRef.current, data.lookups));
         setLoading(false);
       })
       .catch(() => {
         if (!live) return;
-        setRemote({ failed: true, total: 0, items: [], localities: [] });
+        setRemote({ failed: true, total: 0, items: [], localities: [], categories: [], amenities: [] });
         setLoading(false);
       });
     return () => {
@@ -577,14 +613,17 @@ export function ExplorePage({ go: e, params }) {
     f = Object.entries(i).filter(([g, S]) => (Array.isArray(S) ? S.length : S) && g !== 'text'),
     usingApi = remote && !remote.failed,
     showSkeleton = C || (loading && !more),
-    cards = usingApi ? remote.items : p,
-    count = remote ? (usingApi ? remote.total : p.length) : null,
+    cards = usingApi ? remote.items : [],
+    count = usingApi ? remote.total : null,
     v = (
       <FiltersPanel
         f={i}
         set={N}
-        builders={n.builders}
-        localities={usingApi ? remote.localities : null}
+        cities={cities}
+        builders={builders}
+        localities={usingApi ? remote.localities : []}
+        categories={usingApi ? remote.categories : []}
+        amenities={usingApi ? remote.amenities : []}
       />
     ),
     loadMore = () => {
@@ -600,6 +639,8 @@ export function ExplorePage({ go: e, params }) {
               ...prev,
               total: data.total,
               localities: data.localities,
+              categories: data.categories || prev.categories,
+              amenities: data.amenities || prev.amenities,
               items: [...prev.items, ...data.listings.filter((item) => !seen.has(item.id))],
             };
           });
@@ -685,19 +726,16 @@ export function ExplorePage({ go: e, params }) {
           {[
             'Group buying',
             'Ready to move',
-            'Apartment',
-            'Villa',
-            'Hyderabad',
+            ...((usingApi && remote.categories) || []).slice(0, 2),
+            ...((cities || []).slice(0, 1)),
             'Under \u20B91 Cr',
           ].map((g) => {
             let S = {
                 'Group buying': ['group', true],
                 'Ready to move': ['status', 'Ready to move'],
-                Apartment: ['category', 'Apartment'],
-                Villa: ['category', 'Villa'],
-                Hyderabad: ['city', 'Hyderabad'],
                 'Under \u20B91 Cr': ['maxBudget', '10000000'],
-              }[g],
+              }[g] ||
+              ((cities || []).includes(g) ? ['city', g] : ['category', g]),
               I = i[S[0]] === S[1];
             return (
               <button
@@ -719,7 +757,7 @@ export function ExplorePage({ go: e, params }) {
               className="chip on"
               onClick={() => N(g, Array.isArray(S) ? [] : typeof S == 'boolean' ? false : '')}
             >
-              {describeFilters(g, S, n)}
+              {describeFilters(g, S, builders)}
               <Icon n="x" s={12} />
             </button>
           ))}
@@ -738,7 +776,9 @@ export function ExplorePage({ go: e, params }) {
       <div className={cx('explore', a && 'explore-m')}>
         {!a && <aside className="filters card card-pad">{v}</aside>}
         <div className="flex1">
-          {showSkeleton ? (
+          {remote && remote.failed ? (
+            <p className="xs muted">Listings could not be loaded.</p>
+          ) : showSkeleton ? (
             <div className={o === 'grid' && !a ? 'grid3' : 'stack16'}>
               {[1, 2, 3].map((g) => (
                 <div key={g} className="pcard">
@@ -850,7 +890,7 @@ export function ExplorePage({ go: e, params }) {
     </div>
   );
 }
-const describeFilters = (e, t, n) => {
+const describeFilters = (e, t, builders) => {
   var r;
   return (
     {
@@ -866,7 +906,7 @@ const describeFilters = (e, t, n) => {
       beds: t + '+ beds',
       baths: t + '+ baths',
       possession: 'By ' + t,
-      builder: (r = n.builders.find((a) => a.id === t)) == null ? void 0 : r.name,
+      builder: (r = (builders || []).find((a) => a.id === t)) == null ? void 0 : r.name,
       rera: 'RERA registered',
       amenities: t.length + ' amenities',
       group: 'Group buying',
@@ -875,7 +915,7 @@ const describeFilters = (e, t, n) => {
     }[e] || e
   );
 };
-function FiltersPanel({ f, set, builders, localities }) {
+function FiltersPanel({ f, set, cities, builders, localities, categories, amenities }) {
   let [r, a] = useState(false);
   return (
     <div className="stack16 filt">
@@ -892,7 +932,7 @@ function FiltersPanel({ f, set, builders, localities }) {
             value: '',
             label: 'All cities',
           },
-          ...CITIES,
+          ...(cities || []),
         ]}
       />
       {f.city && (
@@ -905,7 +945,7 @@ function FiltersPanel({ f, set, builders, localities }) {
               value: '',
               label: 'All localities',
             },
-            ...(localities || LOCALITIES[f.city] || []),
+            ...(localities || []),
           ]}
         />
       )}
@@ -918,7 +958,7 @@ function FiltersPanel({ f, set, builders, localities }) {
             value: '',
             label: 'All categories',
           },
-          ...CATEGORIES.map((i) => i.id),
+          ...(categories || []),
         ]}
       />
       <Field label="Configuration">
@@ -1103,7 +1143,7 @@ function FiltersPanel({ f, set, builders, localities }) {
           <Field label="Amenities">
             <Chips
               multi={true}
-              options={AMENITIES.slice(0, 8)}
+              options={amenities || []}
               value={f.amenities}
               onChange={(i) => set('amenities', i)}
             />
@@ -1163,18 +1203,94 @@ export function PropertyDetailPage({ go: e, params }) {
   let { s: n, a, sel } = useApp(),
     i = useNav(),
     s = useIsMobile(),
-    o = sel.prop(params == null ? void 0 : params.id),
+    propertyId = params == null ? void 0 : params.id,
+    stored = !!(n.guestHome && n.guestHome.properties && n.guestHome.properties[propertyId]),
+    o = stored ? sel.prop(propertyId) : null,
+    [phase, setPhase] = useState(stored ? 'ready' : 'loading'),
     [l, m] = useState(0),
     [h, c] = useState(false),
     [w, C] = useState(false),
     [x, p] = useState(false),
-    [N, f] = useState(false);
-  if (
-    (useEffect(() => {
-      (o && a.viewed(o.id), m(0));
-    }, [params == null ? void 0 : params.id]),
-    !o)
-  )
+    [N, f] = useState(false),
+    [media, setMedia] = useState([]),
+    [rates, setRates] = useState(null),
+    homeRef = useRef(n.guestHome);
+  homeRef.current = n.guestHome;
+  useEffect(() => {
+    (o && a.viewed(o.id), m(0));
+    if (o && n.session && n.session.fromApi && n.session.role === 'buyer') {
+      recordRecentView(o.id).catch(() => undefined);
+    }
+  }, [propertyId, o && o.id]);
+  useEffect(() => {
+    let live = true;
+    getCatalog()
+      .then((data) => {
+        if (live) setRates(data.rates || null);
+      })
+      .catch(() => {
+        if (live) setRates(null);
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (!o || !o.projectId) {
+      setMedia([]);
+      return undefined;
+    }
+    let live = true;
+    getPublicMedia(o.projectId)
+      .then((data) => {
+        if (live) setMedia(data.media || []);
+      })
+      .catch(() => {
+        if (live) setMedia([]);
+      });
+    return () => {
+      live = false;
+    };
+  }, [o && o.projectId]);
+  useEffect(() => {
+    if (stored) {
+      setPhase('ready');
+      return undefined;
+    }
+    let live = true;
+    setPhase('loading');
+    (async () => {
+      try {
+        let offset = 0,
+          total = 1,
+          lookups = homeRef.current,
+          found = false;
+        while (offset < total) {
+          let data = await getListings({ offset });
+          if (!live) return;
+          lookups = mergeLookups(lookups, data.lookups);
+          a.adoptGuestHome(lookups);
+          total = data.total;
+          if (data.lookups.properties && data.lookups.properties[propertyId]) found = true;
+          offset += data.listings.length;
+          if (!data.listings.length) break;
+        }
+        if (live) setPhase(found ? 'ready' : 'missing');
+      } catch {
+        if (live) setPhase('missing');
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [propertyId]);
+  if (!stored && phase === 'loading')
+    return (
+      <div className="page">
+        <PageHead go={e} title="Property" />
+      </div>
+    );
+  if (!stored || !o)
     return (
       <EmptyState
         title="Property not found"
@@ -1183,19 +1299,23 @@ export function PropertyDetailPage({ go: e, params }) {
     );
   let v = sel.proj(o.projectId),
     g = sel.builder(o.builderId),
-    S = o.groupId && sel.group(o.groupId),
-    I = ['ext', 'ext2', 'interior', 'pool', 'plan'].filter(
-      (D) =>
-        !(
-          ['plot', 'agri', 'farm', 'commercial-plot', 'warehouse'].includes(v.kind) &&
-          ['interior', 'plan'].includes(D)
-        ),
+    storedGroup = o.groupId && n.guestHome && n.guestHome.groups && n.guestHome.groups[o.groupId],
+    S = storedGroup || null,
+    liveGroup = S && isGroupLive(S),
+    photos = (media || []).filter((item) =>
+      ['Project images', 'Property images', 'Floor plans'].includes(item.kind),
     ),
+    videos = (media || []).filter((item) => item.kind === 'Videos'),
+    I = photos.length ? photos : [{ id: '', kind: 'empty', file_name: '' }],
     R = n.favs.includes(o.id),
-    M = costBreakdown(S ? currentPrice(S) : o.price, o),
-    U = sel
-      .publicProps()
-      .filter((D) => D.id !== o.id && (D.category === o.category || D.city === o.city))
+    M = costBreakdown(liveGroup ? currentPrice(S) : o.price, o, rates),
+    U = Object.values((n.guestHome && n.guestHome.properties) || {})
+      .filter(
+        (D) =>
+          D.id !== o.id &&
+          D.listingStatus === 'Published' &&
+          (D.category === o.category || D.city === o.city),
+      )
       .slice(0, 3),
     z = [
       ['Category', o.category],
@@ -1208,16 +1328,16 @@ export function PropertyDetailPage({ go: e, params }) {
       o.plotArea && ['Plot area', o.plotArea.toLocaleString('en-IN') + ' sq ft'],
       o.floor != null &&
         o.totalFloors && ['Floor', `${o.floor === 0 ? 'Ground' : o.floor} of ${o.totalFloors}`],
-      ['Facing', o.facing],
-      ['Parking', o.parking],
-      ['Furnishing', o.furnishing],
+      o.facing && ['Facing', o.facing],
+      o.parking && ['Parking', o.parking],
+      o.furnishing && ['Furnishing', o.furnishing],
       o.survey && ['Survey no.', o.survey],
       o.landClass && ['Land classification', o.landClass],
       o.road && ['Road access', o.road],
       o.usage && ['Usage', o.usage],
       ['Status', o.status],
       ['Possession', o.possession],
-      ['Available inventory', o.inventory + ' units'],
+      o.inventory != null && ['Available inventory', o.inventory + ' units'],
     ].filter(Boolean),
     q = I[l],
     re = () =>
@@ -1288,23 +1408,12 @@ export function PropertyDetailPage({ go: e, params }) {
       />
       <div className={cx('gallery', s && 'gallery-m')}>
         <div className="gallery-main">
-          {N ? (
-            <div className="video-sim">
-              <Icon n="video" s={36} />
-              <b>Project walkthrough video</b>
-              <span className="xs">Video playback is simulated in this prototype.</span>
-              <Button v="glass" size="sm" onClick={() => f(false)}>
-                Close video
-              </Button>
-            </div>
+          {N && videos[0] ? (
+            <video src={publicMediaSrc(videos[0].id)} controls={true} />
+          ) : photos.length && q && q.id ? (
+            <img src={publicMediaSrc(q.id)} alt={q.file_name || o.title} />
           ) : (
-            <PropertyArt
-              kind={v.kind}
-              seed={o.seed + (q === 'ext2' ? 7 : 0)}
-              sky={q === 'ext2' ? 'dusk' : o.sky}
-              view={q === 'ext2' ? 'ext' : q}
-              label={o.title}
-            />
+            <img src={defaultPropertyPhoto(o.category)} alt={o.title} />
           )}
           {s && (
             <>
@@ -1316,23 +1425,23 @@ export function PropertyDetailPage({ go: e, params }) {
                 onClick={() => a.toggleFav(o.id)}
               />
               <span className="gal-count">
-                {l + 1}/{I.length}
+                {photos.length ? l + 1 : 0}/{photos.length}
               </span>
             </>
           )}
-          {!N && (
+          {!N && photos.length > 1 && (
             <>
               <button
                 className="gal-nav l"
                 aria-label="Previous image"
-                onClick={() => m((l - 1 + I.length) % I.length)}
+                onClick={() => m((l - 1 + photos.length) % photos.length)}
               >
                 <Icon n="left" />
               </button>
               <button
                 className="gal-nav r"
                 aria-label="Next image"
-                onClick={() => m((l + 1) % I.length)}
+                onClick={() => m((l + 1) % photos.length)}
               >
                 <Icon n="right" />
               </button>
@@ -1341,49 +1450,39 @@ export function PropertyDetailPage({ go: e, params }) {
         </div>
         {s ? (
           <div className="dots">
-            {I.map((D, Be) => (
-              <span key={Be} className={Be === l ? 'on' : ''} onClick={() => m(Be)} />
+            {photos.map((D, Be) => (
+              <span key={D.id || Be} className={Be === l ? 'on' : ''} onClick={() => m(Be)} />
             ))}
-            <button className="chip" onClick={() => f(true)}>
-              <Icon n="play" s={12} />
-              Video
-            </button>
+            {videos.length > 0 && (
+              <button className="chip" onClick={() => f(true)}>
+                <Icon n="play" s={12} />
+                Video
+              </button>
+            )}
           </div>
         ) : (
           <div className="gallery-thumbs">
-            {I.slice(1, 4).map((D, Be) => (
+            {photos.slice(1, 4).map((D, Be) => (
               <div
-                key={D}
+                key={D.id}
                 className={cx('gthumb', l === Be + 1 && 'on')}
                 onClick={() => {
                   (f(false), m(Be + 1));
                 }}
               >
-                <PropertyArt
-                  kind={v.kind}
-                  seed={o.seed + (D === 'ext2' ? 7 : 0)}
-                  sky={D === 'ext2' ? 'dusk' : o.sky}
-                  view={D === 'ext2' ? 'ext' : D}
-                />
-                <span>
-                  {
-                    {
-                      ext2: 'Exterior \xB7 dusk',
-                      interior: 'Interiors',
-                      pool: 'Amenities',
-                      plan: 'Floor plan',
-                    }[D]
-                  }
-                </span>
+                <img src={publicMediaSrc(D.id)} alt={D.file_name || D.kind} />
+                <span>{D.kind}</span>
               </div>
             ))}
-            <div className="gthumb gvideo" onClick={() => f(true)}>
-              <PropertyArt kind={v.kind} seed={o.seed + 3} sky="night" />
-              <span className="play">
-                <Icon n="play" s={20} fill="#fff" c="#fff" />
-              </span>
-              <span>Video tour</span>
-            </div>
+            {videos[0] && (
+              <div className="gthumb gvideo" onClick={() => f(true)}>
+                <video src={publicMediaSrc(videos[0].id)} muted={true} />
+                <span className="play">
+                  <Icon n="play" s={20} fill="#fff" c="#fff" />
+                </span>
+                <span>Video tour</span>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -1424,7 +1523,7 @@ export function PropertyDetailPage({ go: e, params }) {
                   {' per sq ft \xB7 excl. charges & taxes'}
                 </span>
               </div>
-              {S && S.tiers.length > 0 && (
+              {liveGroup && S.tiers.length > 0 && (
                 <div className="group-price-pill">
                   <span className="xs">Group price from</span>
                   <b>{formatPrice(S.tiers[S.tiers.length - 1].price)}</b>
@@ -1533,18 +1632,21 @@ export function PropertyDetailPage({ go: e, params }) {
                 ? 'Based on the current builder-approved group price.'
                 : 'Based on the regular price.'}
               {
-                ' Illustrative \u2014 rates for GST, stamp duty and registration vary by state and transaction. Verify with the builder.'
+                ' Uses stored listing charges and platform GST and stamp-duty rates. Verify with the builder.'
               }
             </p>
             <div className="breakdown">
               {[
                 ['Base price', M.base],
-                ['Additional charges (parking, club, infra \u2014 est.)', M.charges],
+                ['Additional charges (parking, club, other)', M.charges],
                 [
-                  `GST (${(M.gstRate * 100).toFixed(0)}%${M.gstRate ? ', under construction' : ', ready to move'} \u2014 est.)`,
+                  `GST (${(M.gstRate * 100).toFixed(2).replace(/\.00$/, '')}%${M.gstRate ? ', under construction' : ', ready to move'})`,
                   M.gst,
                 ],
-                ['Stamp duty & registration (\u22487%, varies by state)', M.stamp],
+                [
+                  `Stamp duty & registration (${((M.stampRate || 0) * 100).toFixed(2).replace(/\.00$/, '')}%)`,
+                  M.stamp,
+                ],
               ].map(([D, Be]) => (
                 <div key={D} className="row between">
                   <span className="muted small">{D}</span>
@@ -1560,7 +1662,7 @@ export function PropertyDetailPage({ go: e, params }) {
           <Card>
             <h3>Amenities</h3>
             <div className="amen-grid">
-              {v.amenities.map((D) => (
+              {(v.amenities || []).map((D) => (
                 <span key={D}>
                   <Icon n="check" s={14} c="var(--emerald)" />
                   {D}
@@ -1570,23 +1672,22 @@ export function PropertyDetailPage({ go: e, params }) {
           </Card>
           <Card>
             <h3>Location</h3>
-            <FloorPlanArt label={`${o.locality}, ${o.city}`} seed={o.seed} />
-            <div className="near-grid">
-              {[
-                ['School', '1.2 km'],
-                ['Hospital', '2.4 km'],
-                ['Metro / bus', '3.1 km'],
-                ['IT hub', '4.5 km'],
-                ['Airport', '28 km'],
-                ['Mall', '2.8 km'],
-              ].map(([D, Be]) => (
-                <div key={D}>
-                  <span className="xs muted">{D}</span>
-                  <b className="small">{Be}</b>
+            <div className="spec-grid">
+              <div>
+                <span className="xs muted">Locality</span>
+                <b className="small">{o.locality}</b>
+              </div>
+              <div>
+                <span className="xs muted">City</span>
+                <b className="small">{o.city}</b>
+              </div>
+              {v.address && (
+                <div>
+                  <span className="xs muted">Address</span>
+                  <b className="small">{v.address}</b>
                 </div>
-              ))}
+              )}
             </div>
-            <p className="xs muted">Distances are approximate sample values.</p>
           </Card>
           <Card>
             <h3>{'Builder & RERA'}</h3>
@@ -1607,7 +1708,7 @@ export function PropertyDetailPage({ go: e, params }) {
             </div>
             <div className="spec-grid mt16">
               <div>
-                <span className="xs muted">RERA no. (sample)</span>
+                <span className="xs muted">RERA no.</span>
                 <b className="small">{v.rera}</b>
               </div>
               <div>
@@ -1642,9 +1743,9 @@ export function PropertyDetailPage({ go: e, params }) {
             <Card>
               <div className="xs muted">Starting from</div>
               <div className="price-lg">
-                {formatPrice(S && approvedTierIndex(S) >= 0 ? currentPrice(S) : o.price)}
+                {formatPrice(liveGroup && approvedTierIndex(S) >= 0 ? currentPrice(S) : o.price)}
               </div>
-              {S && approvedTierIndex(S) >= 0 && (
+              {liveGroup && approvedTierIndex(S) >= 0 && (
                 <div className="xs text-emerald mb12">
                   {'Builder-approved group price \xB7 regular '}
                   {formatPrice(o.price)}
@@ -1664,8 +1765,8 @@ export function PropertyDetailPage({ go: e, params }) {
       {s && (
         <div className="sticky-cta">
           <div>
-            <span className="xs muted">{S ? 'Group from' : 'Price'}</span>
-            <b>{formatPrice(S && S.tiers.length ? S.tiers[S.tiers.length - 1].price : o.price)}</b>
+            <span className="xs muted">{liveGroup ? 'Group from' : 'Price'}</span>
+            <b>{formatPrice(liveGroup && S.tiers.length ? S.tiers[S.tiers.length - 1].price : o.price)}</b>
           </div>
           <IconButton
             n="cal"
@@ -1688,60 +1789,73 @@ export function PropertyDetailPage({ go: e, params }) {
     </div>
   );
 }
-const FloorPlanArt = ({ label, seed = 1 }) => (
-  <div className="map">
-    <svg viewBox="0 0 400 200" preserveAspectRatio="xMidYMid slice" width="100%" height="100%">
-      <rect width="400" height="200" fill="#EEF1F4" />
-      <path
-        d={`M0 ${120 + (seed % 20)} C120 ${90 + (seed % 30)} 220 160 400 ${110 + (seed % 15)}`}
-        stroke="#fff"
-        strokeWidth="14"
-        fill="none"
-      />
-      <path d="M150 0 L190 200" stroke="#fff" strokeWidth="10" />
-      <path d="M0 40 L400 70" stroke="#fff" strokeWidth="6" />
-      <ellipse cx={300 - (seed % 60)} cy="45" rx="45" ry="22" fill="#CFE3F0" />
-      <rect x="40" y="140" width="70" height="40" rx="6" fill="#DDE8DA" />
-      <rect x="250" y="130" width="60" height="45" rx="6" fill="#DDE8DA" />
-      <g transform="translate(200 95)">
-        <circle r="26" fill="#0E9F6E" opacity=".15" />
-        <path
-          d="M0 8 C-10 -4 -12 -10 -12 -14 A12 12 0 0 1 12 -14 C12 -10 10 -4 0 8Z"
-          fill="#0B1F3A"
-          transform="translate(0 -6)"
-        />
-        <circle cy="-20" r="4" fill="#fff" />
-      </g>
-    </svg>
-    <span className="map-label">
-      <Icon n="pin" s={13} />
-      {label}
-    </span>
-    <span className="map-note">Map preview (illustrative)</span>
-  </div>
-);
 function SiteVisitModal({ open: e, onClose: t, propertyId, reschedule }) {
   let { s: a, a: i, sel } = useApp(),
-    [o, l] = useState(propertyId || a.favs[0] || 'p1'),
+    [o, l] = useState(propertyId || a.favs[0] || ''),
     [m, h] = useState(''),
     [c, w] = useState(''),
-    [C, x] = useState(false);
+    [C, x] = useState(false),
+    [busy, setBusy] = useState(false),
+    [key, setKey] = useState(''),
+    [listings, setListings] = useState([]),
+    homeRef = useRef(a.guestHome);
+  homeRef.current = a.guestHome;
   useEffect(() => {
-    e && (x(false), h(''), w(''), propertyId && l(propertyId));
+    if (!e) return;
+    x(false);
+    h('');
+    w('');
+    setBusy(false);
+    propertyId && l(propertyId);
+    setKey(crypto.randomUUID());
   }, [e]);
-  let p = Array.from(
-      {
-        length: 10,
-      },
-      (g, S) => {
-        let I = new Date('2026-11-23');
-        return (I.setDate(I.getDate() + S), I.toISOString().slice(0, 10));
-      },
-    ),
-    N = {
-      '2026-11-28': ['12:00 PM'],
-      '2026-11-29': ['11:30 AM', '04:00 PM'],
-    },
+  useEffect(() => {
+    if (!e || propertyId || reschedule) return undefined;
+    let live = true;
+    (async () => {
+      try {
+        let offset = 0,
+          total = 1,
+          rows = [],
+          bag = homeRef.current;
+        while (offset < total) {
+          let data = await getListings({ offset });
+          if (!live) return;
+          bag = mergeLookups(bag, data.lookups);
+          rows = rows.concat(data.listings || []);
+          total = data.total || 0;
+          offset += (data.listings || []).length;
+          if (!(data.listings || []).length) break;
+        }
+        i.adoptGuestHome(bag);
+        setListings(rows);
+        if (!propertyId && rows[0]) l(rows[0].id);
+      } catch {
+        if (live) setListings([]);
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [e, propertyId, reschedule]);
+  let start = new Date();
+  start.setHours(12, 0, 0, 0);
+  let p = Array.from({ length: 10 }, (g, S) => {
+      let I = new Date(start);
+      I.setDate(start.getDate() + S);
+      let month = String(I.getMonth() + 1).padStart(2, '0');
+      let day = String(I.getDate()).padStart(2, '0');
+      return `${I.getFullYear()}-${month}-${day}`;
+    }),
+    held = a.visits
+      .filter(
+        (g) =>
+          g.propertyId === o &&
+          g.date === m &&
+          g.id !== reschedule &&
+          ['Requested', 'Confirmed', 'Rescheduled'].includes(g.status),
+      )
+      .map((g) => g.slot),
     f = ['10:30 AM', '11:30 AM', '12:00 PM', '03:00 PM', '04:00 PM', '05:00 PM'];
   return (
     <Modal
@@ -1757,16 +1871,20 @@ function SiteVisitModal({ open: e, onClose: t, propertyId, reschedule }) {
               Cancel
             </Button>
             <Button
-              disabled={!m || !c}
+              disabled={!m || !c || busy}
               onClick={() => {
-                (reschedule
+                if (busy) return;
+                setBusy(true);
+                let pending = reschedule
                   ? i.setVisit(reschedule, {
                       date: m,
                       slot: c,
                       status: 'Rescheduled',
                     })
-                  : i.requestVisit(o, m, c),
-                  x(true));
+                  : i.requestVisit(o, m, c, key);
+                Promise.resolve(pending)
+                  .then(() => x(true))
+                  .catch(() => setBusy(false));
               }}
             >
               {reschedule ? 'Confirm new slot' : 'Request visit'}
@@ -1794,16 +1912,16 @@ function SiteVisitModal({ open: e, onClose: t, propertyId, reschedule }) {
               label="Property"
               value={o}
               onChange={(g) => l(g.target.value)}
-              options={sel.publicProps().map((g) => ({
+              options={listings.map((g) => ({
                 value: g.id,
-                label: `${g.title} \u2014 ${sel.proj(g.projectId).name}`,
+                label: `${g.title} \u2014 ${(sel.proj(g.projectId) || {}).name || ''}`,
               }))}
             />
           )}
           <Field label="Preferred date">
             <div className="date-strip">
               {p.map((g) => {
-                let S = new Date(g),
+                let S = new Date(`${g}T12:00:00`),
                   I = S.getDay() === 0;
                 return (
                   <button
@@ -1835,7 +1953,7 @@ function SiteVisitModal({ open: e, onClose: t, propertyId, reschedule }) {
             <Field label="Available time slots">
               <div className="slot-grid">
                 {f.map((g) => {
-                  let S = (N[m] || []).includes(g);
+                  let S = held.includes(g);
                   return (
                     <button
                       key={g}
@@ -1857,9 +1975,20 @@ function SiteVisitModal({ open: e, onClose: t, propertyId, reschedule }) {
   );
 }
 function ContactBuilderModal({ open: e, onClose: t, p: n }) {
-  let { a: r } = useApp(),
+  let { a: r, s: app, toast } = useApp(),
+    live = !!(app.session && app.session.fromApi && app.session.role === 'buyer'),
     [a, i] = useState(''),
-    [s, o] = useState('');
+    [s, o] = useState(''),
+    [busy, setBusy] = useState(false),
+    [saveKey, setSaveKey] = useState('');
+  useEffect(() => {
+    if (!e) return;
+    setSaveKey(
+      typeof crypto !== 'undefined' && crypto.randomUUID
+        ? crypto.randomUUID().replace(/-/g, '').slice(0, 24)
+        : `enquiry${Date.now()}`,
+    );
+  }, [e]);
   return (
     <Modal
       open={e}
@@ -1868,16 +1997,35 @@ function ContactBuilderModal({ open: e, onClose: t, p: n }) {
       sub={n.title}
       footer={
         <>
-          <Button v="ghost" onClick={t}>
+          <Button v="ghost" onClick={t} disabled={busy}>
             Cancel
           </Button>
           <Button
+            disabled={busy}
             onClick={() => {
-              if (a.trim().length < 8) {
+              let message = a.trim();
+              if (message.length < 8) {
                 o('Please write a short message (8+ characters)');
                 return;
               }
-              (r.enquire(n.id, a), i(''), t());
+              if (!live) {
+                r.enquire(n.id, a);
+                i('');
+                t();
+                return;
+              }
+              if (busy) return;
+              setBusy(true);
+              createEnquiry(n.id, message, saveKey)
+                .then(() => {
+                  i('');
+                  t();
+                  toast('Enquiry sent to the builder');
+                })
+                .catch((err) => {
+                  o((err && err.message) || 'Could not send the enquiry');
+                })
+                .finally(() => setBusy(false));
             }}
           >
             Send enquiry
@@ -1907,6 +2055,7 @@ function ContactBuilderModal({ open: e, onClose: t, p: n }) {
         label="Your message"
         value={a}
         error={s}
+        maxLength={500}
         onChange={(l) => {
           (i(l.target.value), o(''));
         }}
@@ -1920,8 +2069,81 @@ function ContactBuilderModal({ open: e, onClose: t, p: n }) {
 export function ComparePage({ go: e }) {
   let { s: t, a: n, sel } = useApp(),
     a = useIsMobile(),
-    i = t.compare.map(sel.prop).filter(Boolean),
-    [s, o] = useState(false);
+    [cards, setCards] = useState(null),
+    [picks, setPicks] = useState([]),
+    [s, o] = useState(false),
+    homeRef = useRef(t.guestHome);
+  homeRef.current = t.guestHome;
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      try {
+        let stored = await getCompareCards();
+        if (!live) return;
+        if (stored) {
+          n.adoptGuestHome(mergeLookups(homeRef.current, stored.lookups));
+          setCards(stored.listings || []);
+          return;
+        }
+        let offset = 0,
+          total = 1,
+          rows = [],
+          bag = homeRef.current;
+        while (offset < total) {
+          let data = await getListings({ offset });
+          if (!live) return;
+          bag = mergeLookups(bag, data.lookups);
+          rows = rows.concat(data.listings || []);
+          total = data.total || 0;
+          offset += (data.listings || []).length;
+          if (!(data.listings || []).length) break;
+        }
+        n.adoptGuestHome(bag);
+        setPicks(rows);
+        setCards(rows.filter((row) => t.compare.includes(row.id)));
+      } catch {
+        if (live) setCards([]);
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [t.compare.join(',')]);
+  useEffect(() => {
+    if (!s) return undefined;
+    let live = true;
+    (async () => {
+      try {
+        let offset = 0,
+          total = 1,
+          rows = [],
+          bag = homeRef.current;
+        while (offset < total) {
+          let data = await getListings({ offset });
+          if (!live) return;
+          bag = mergeLookups(bag, data.lookups);
+          rows = rows.concat(data.listings || []);
+          total = data.total || 0;
+          offset += (data.listings || []).length;
+          if (!(data.listings || []).length) break;
+        }
+        n.adoptGuestHome(bag);
+        setPicks(rows);
+      } catch {
+        if (live) setPicks([]);
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [s]);
+  let i = cards || [];
+  if (cards === null)
+    return (
+      <div className="page">
+        <PageHead go={e} title="Compare properties" />
+      </div>
+    );
   if (!i.length)
     return (
       <div className="page">
@@ -1951,10 +2173,13 @@ export function ComparePage({ go: e }) {
       ['Area', (h) => h.area.toLocaleString('en-IN') + ' sq ft'],
       ['Price / sq ft', (h) => formatINR(Math.round(h.price / h.area))],
       ['Location', (h) => `${h.locality}, ${h.city}`],
-      ['Builder', (h) => sel.builder(h.builderId).name],
-      ['Possession', (h) => `${h.possession} \xB7 ${h.status}`],
-      ['Amenities', (h) => sel.proj(h.projectId).amenities.length + ' amenities'],
-      ['RERA', (h) => sel.proj(h.projectId).rera],
+      ['Builder', (h) => (sel.builder(h.builderId) || {}).name || ''],
+      ['Possession', (h) => `${h.possession || (sel.proj(h.projectId) || {}).possession || ''} \xB7 ${h.status}`],
+      [
+        'Amenities',
+        (h) => ((sel.proj(h.projectId) || {}).amenities || []).length + ' amenities',
+      ],
+      ['RERA', (h) => (sel.proj(h.projectId) || {}).rera || ''],
       [
         'Group discount (max, est.)',
         (h) => {
@@ -2068,9 +2293,8 @@ export function ComparePage({ go: e }) {
       {a && <p className="xs muted center">Swipe the table sideways to see all columns.</p>}
       <Modal open={s} onClose={() => o(false)} title="Add to comparison">
         <div className="stack8">
-          {sel
-            .publicProps()
-            .filter((h) => !t.compare.includes(h.id))
+          {picks
+            .filter((h) => !t.compare.includes(h.id) && !i.some((row) => row.id === h.id))
             .map((h) => (
               <button
                 key={h.id}
@@ -2097,9 +2321,33 @@ export function ComparePage({ go: e }) {
   );
 }
 export function SavedPage({ go: e }) {
-  let { s: t, a: n, sel } = useApp(),
+  let { s: t, a: n } = useApp(),
     a = useIsMobile(),
-    i = t.favs.map(sel.prop).filter(Boolean);
+    [cards, setCards] = useState(null),
+    homeRef = useRef(t.guestHome);
+  homeRef.current = t.guestHome;
+  useEffect(() => {
+    let live = true;
+    getSavedCards()
+      .then((data) => {
+        if (!live) return;
+        n.adoptGuestHome(mergeLookups(homeRef.current, data.lookups));
+        setCards(data.listings || []);
+      })
+      .catch(() => {
+        if (live) setCards([]);
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
+  let i = cards || [];
+  if (cards === null)
+    return (
+      <div className="page">
+        <PageHead go={e} title="Saved properties" />
+      </div>
+    );
   return (
     <div className="page">
       <PageHead
@@ -2156,7 +2404,8 @@ export function VisitsPage({ go: e }) {
     [o, l] = useState(null),
     [m, h] = useState(null),
     [c, w] = useState('upcoming'),
-    C = t.visits.filter((p) => p.buyerId === a.id),
+    buyerKey = a && (a.refId || a.id),
+    C = t.visits.filter((p) => p.buyerId === buyerKey),
     x = C.filter((p) =>
       c === 'upcoming'
         ? ['Requested', 'Confirmed', 'Rescheduled'].includes(p.status)
@@ -2214,22 +2463,22 @@ export function VisitsPage({ go: e }) {
                 </div>
                 <div className="flex1">
                   <b>
-                    {sel.proj(N.projectId).name}
+                    {p.projectName || (N && sel.proj(N.projectId).name) || ''}
                     {' \xB7 '}
-                    {N.title}
+                    {p.propertyTitle || (N && N.title) || ''}
                   </b>
                   <div className="small muted">
                     {p.slot}
                     {' \xB7 '}
-                    {N.locality}
+                    {p.locality || (N && N.locality) || ''}
                     {', '}
-                    {N.city}
+                    {p.city || (N && N.city) || ''}
                     {p.note && ' \xB7 ' + p.note}
                   </div>
                   {p.status === 'Confirmed' && (
                     <div className="xs text-emerald mt4">
                       {'Confirmed by '}
-                      {sel.builder(N.builderId).name}. Carry a photo ID.
+                      {p.builderName || (N && sel.builder(N.builderId).name) || ''}. Carry a photo ID.
                     </div>
                   )}
                   {p.status === 'Requested' && (
@@ -2276,27 +2525,42 @@ export function VisitsPage({ go: e }) {
         confirmLabel="Cancel visit"
         tone="danger"
         onConfirm={() => {
-          n.setVisit(m.id, {
-            status: 'Cancelled',
-          });
+          Promise.resolve(
+            n.setVisit(m.id, {
+              status: 'Cancelled',
+            }),
+          ).catch(() => {});
         }}
       />
     </div>
   );
 }
 export function BookingsPage({ go: e }) {
-  let { s: t, a: n, sel } = useApp(),
+  let { s: t, sel } = useApp(),
     a = sel.me(),
-    [i, s] = useState(null),
-    [o, l] = useState(null),
-    m = t.bookings.filter((c) => c.buyerId === a.id),
-    h = [
-      ['Allotment letter (draft)', 'Awaiting builder', 'bk1'],
-      ['Cost sheet \u2014 B-1104', 'Available', 'bk1'],
-      ['Brochure \u2014 Silverbay Lakeside', 'Available', null],
-      ['RERA certificate copy (sample)', 'Available', null],
-      ['Agreement for sale', 'After token payment', 'bk1'],
-    ];
+    fromApi = !!(t.session && t.session.fromApi && t.session.role === 'buyer'),
+    [remote, setRemote] = useState(null),
+    [docs, setDocs] = useState([]),
+    [phase, setPhase] = useState(fromApi ? 'loading' : 'ready');
+  useEffect(() => {
+    if (!fromApi) return undefined;
+    let current = true;
+    getBookings()
+      .then((data) => {
+        if (!current) return;
+        setRemote(data.bookings || []);
+        setDocs(data.documents || []);
+        setPhase('ready');
+      })
+      .catch(() => {
+        if (!current) return;
+        setPhase('failed');
+      });
+    return () => {
+      current = false;
+    };
+  }, [fromApi]);
+  let m = fromApi ? (remote || []).map((row) => asAppBooking(row, a && a.id)) : [];
   return (
     <div className="page">
       <PageHead
@@ -2312,14 +2576,14 @@ export function BookingsPage({ go: e }) {
           },
         ]}
       />
-      <Notice tone="warn">
-        Payments in this prototype are simulated. No real money is collected. In production, token
-        payments would follow the builder's own escrow or bank process.
-      </Notice>
-      <div className="stack16 mt16">
-        {m.map((c) => {
-          let w = sel.prop(c.propertyId),
-            C = sel.group(c.groupId);
+      <div className="stack16">
+        {phase === 'loading' ? null : phase === 'failed' ? (
+          <p className="xs muted">Bookings could not be loaded.</p>
+        ) : m.map((c) => {
+          let w = c.propertyTitle ? { title: c.propertyTitle } : sel.prop(c.propertyId),
+            C = c.groupName ? { name: c.groupName } : sel.group(c.groupId),
+            projectName = c.projectName || ((sel.proj(w.projectId) || {}).name),
+            builderName = c.builderName || ((sel.builder(w.builderId) || {}).name);
           return (
             <Card key={c.id}>
               <div className="row between wrap gap8">
@@ -2334,7 +2598,7 @@ export function BookingsPage({ go: e }) {
                     {c.unit}
                   </h3>
                   <div className="small muted">
-                    {sel.proj(w.projectId).name}
+                    {projectName}
                     {' \xB7 Group: '}
                     {C == null ? void 0 : C.name}
                   </div>
@@ -2353,19 +2617,14 @@ export function BookingsPage({ go: e }) {
                 ))}
               </div>
               <div className="row gap8 wrap">
-                {c.step === 2 && (
-                  <Button v="emerald" icon="wallet" onClick={() => s(c)}>
-                    Pay token amount (simulated)
-                  </Button>
-                )}
                 {c.step === 0 && (
                   <span className="small muted">
                     {'Waiting for '}
-                    {sel.builder(w.builderId).name}
+                    {builderName}
                     {' to accept your request.'}
                   </span>
                 )}
-                {c.step === 3 && (
+                {c.step === 1 && (
                   <span className="small muted">
                     Builder will share the agreement for sale for review.
                   </span>
@@ -2385,7 +2644,7 @@ export function BookingsPage({ go: e }) {
             </Card>
           );
         })}
-        {!m.length && (
+        {phase === 'ready' && !m.length && (
           <EmptyState
             icon="file"
             title="No bookings yet"
@@ -2395,79 +2654,33 @@ export function BookingsPage({ go: e }) {
         )}
       </div>
       <SectionHead title="Documents" />
-      <Card pad={false}>
-        {h.map(([c, w]) => (
-          <div key={c} className="doc-row">
-            <Icon n="file" s={18} />
-            <span className="flex1 small">{c}</span>
-            <Badge tone={w === 'Available' ? 'emerald' : 'grey'}>{w}</Badge>
-            {w === 'Available' && (
-              <Button v="ghost" size="sm" onClick={() => l(c)}>
-                Preview
-              </Button>
-            )}
-          </div>
-        ))}
-      </Card>
-      <Modal open={!!o} onClose={() => l(null)} title={o || ''} sub="Sample document preview">
-        <div className="doc-prev">
-          <div className="doc-page">
-            <b>{o}</b>
-            <span className="xs muted">Ekatra · sample document</span>
-            {[90, 75, 82, 60, 88, 70, 40].map((c, w) => (
-              <i
-                key={w}
-                style={{
-                  width: c + '%',
-                }}
-              />
-            ))}
-            <p className="xs muted">
-              This is a placeholder preview. Real documents would be issued by the builder.
-            </p>
-          </div>
+      {docs.length ? (
+        <div className="stack8">
+          {docs.map((doc) => (
+            <Card key={doc.id}>
+              <div className="row between gap8">
+                <div>
+                  <b className="small">{doc.file_name || doc.kind}</b>
+                  <div className="xs muted">
+                    {doc.kind}
+                    {' · '}
+                    {doc.property_title || doc.project_name}
+                  </div>
+                </div>
+                <Button
+                  v="outline"
+                  size="sm"
+                  onClick={() => window.open(publicMediaSrc(doc.id), '_blank', 'noopener')}
+                >
+                  Open
+                </Button>
+              </div>
+            </Card>
+          ))}
         </div>
-      </Modal>
-      <Modal
-        open={!!i}
-        onClose={() => s(null)}
-        title="Token payment (simulated)"
-        footer={
-          <>
-            <Button v="ghost" onClick={() => s(null)}>
-              Cancel
-            </Button>
-            <Button
-              v="emerald"
-              onClick={() => {
-                (n.payToken(i.id), s(null));
-              }}
-            >
-              Simulate payment of ₹5,00,000
-            </Button>
-          </>
-        }
-      >
-        <Notice tone="warn" title="Prototype only">
-          No payment gateway is connected. This records a simulated transaction for demonstration.
-        </Notice>
-        {i && (
-          <div className="breakdown mt12">
-            <div className="row between">
-              <span className="muted">Unit</span>
-              <span>{i.unit}</span>
-            </div>
-            <div className="row between">
-              <span className="muted">Agreed group price</span>
-              <span>{formatINR(i.price)}</span>
-            </div>
-            <div className="row between total">
-              <b>Token amount</b>
-              <b>{formatINR(5e5)}</b>
-            </div>
-          </div>
-        )}
-      </Modal>
+      ) : (
+        <p className="xs muted">No documents stored yet.</p>
+      )}
     </div>
   );
 }
@@ -2504,7 +2717,32 @@ export function ProfilePage({ go: e }) {
       confirm: '',
     }),
     [pwErr, setPwErr] = useState(''),
+    [pwBusy, setPwBusy] = useState(false),
+    [pendingPhone, setPendingPhone] = useState(''),
+    [phoneCode, setPhoneCode] = useState(''),
+    [phoneErr, setPhoneErr] = useState(''),
+    [phoneBusy, setPhoneBusy] = useState(false),
+    [photoFailed, setPhotoFailed] = useState(false),
+    [cities, setCities] = useState([]),
+    [prefTypes, setPrefTypes] = useState([]),
     { toast } = useApp();
+  useEffect(() => {
+    let live = true;
+    getCatalog()
+      .then((data) => {
+        if (!live) return;
+        setCities(data.cities || []);
+        setPrefTypes((data.categories || []).map((item) => item.name));
+      })
+      .catch(() => {
+        if (!live) return;
+        setCities([]);
+        setPrefTypes([]);
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
   return (
     <div className="page">
       <PageHead
@@ -2554,28 +2792,50 @@ export function ProfilePage({ go: e }) {
               <h3>{s.name}</h3>
               <div className="small muted">{a.email}</div>
               <Badge tone="emerald" icon="shieldok">
-                Phone verified
+                Verified
               </Badge>
             </div>
           </div>
-          {w && <img src={w} alt="Profile preview" className="photo-prev" />}
+          {(w || (a.photo && !photoFailed)) && (
+            <img
+              src={w || `${apiBaseUrl}/account/photo`}
+              alt="Profile preview"
+              className="photo-prev"
+              onError={() => setPhotoFailed(true)}
+            />
+          )}
           <label className="btn btn-outline btn-sm">
             <Icon n="upload" s={15} />
             Change photo
             <input
               type="file"
-              accept="image/*"
+              accept="image/jpeg,image/png,image/webp"
               hidden={true}
               onChange={(g) => {
-                let S = g.target.files[0];
-                if (S) {
-                  let I = new FileReader();
-                  ((I.onload = () => C(I.result)), I.readAsDataURL(S));
-                }
+                let S = g.target.files && g.target.files[0];
+                g.target.value = '';
+                if (!S) return;
+                let I = new FileReader();
+                I.onload = () => C(I.result);
+                I.readAsDataURL(S);
+                if (!a.fromApi) return;
+                uploadPhoto(S)
+                  .then((account) => {
+                    setPhotoFailed(false);
+                    n.adoptSession(account);
+                  })
+                  .catch((err) => {
+                    C(null);
+                    toast((err && err.message) || 'Could not save the photo', 'err');
+                  });
               }}
             />
           </label>
-          <p className="xs muted mt8">Preview only — stored in this browser session.</p>
+          <p className="xs muted mt8">
+            {a.fromApi
+              ? 'Saved with your account. A new photo appears after it is prepared.'
+              : 'Preview only — stored in this browser session.'}
+          </p>
         </Card>
         <div className="stack16">
           <Card>
@@ -2616,7 +2876,7 @@ export function ProfilePage({ go: e }) {
                     city: g.target.value,
                   })
                 }
-                options={CITIES}
+                options={cities}
               />
             </div>
           </Card>
@@ -2626,7 +2886,7 @@ export function ProfilePage({ go: e }) {
               <Field label="Preferred cities">
                 <Chips
                   multi={true}
-                  options={CITIES}
+                  options={cities}
                   value={s.cities}
                   onChange={(g) =>
                     o({
@@ -2639,14 +2899,7 @@ export function ProfilePage({ go: e }) {
               <Field label="Preferred property types">
                 <Chips
                   multi={true}
-                  options={[
-                    'Apartment',
-                    'Villa',
-                    'Independent house',
-                    'Residential plot',
-                    'Farm land',
-                    'Office space',
-                  ]}
+                  options={prefTypes}
                   value={s.prefs}
                   onChange={(g) =>
                     o({
@@ -2730,7 +2983,7 @@ export function ProfilePage({ go: e }) {
                         ? 'Last changed ' + formatDate(a.passwordChangedAt)
                         : 'Not changed yet'
                       : 'This account signs in with Google'
-                    : 'Not stored for this prototype session'}
+                    : 'Sign in to change the stored password'}
                 </div>
               </div>
               <Button
@@ -2748,14 +3001,14 @@ export function ProfilePage({ go: e }) {
             <div className="row between mt12">
               <div>
                 <b className="small">Two-step verification (SMS)</b>
-                <div className="xs muted">Simulated</div>
+                <div className="xs muted">Not connected</div>
               </div>
               <Toggle
                 on={x}
                 onChange={(g) => {
                   (p(g),
                     toast(
-                      g ? 'Two-step verification on (simulated)' : 'Two-step verification off',
+                      g ? 'Two-step verification is not connected' : 'Two-step verification off',
                       'info',
                     ));
                 }}
@@ -2763,8 +3016,10 @@ export function ProfilePage({ go: e }) {
             </div>
           </Card>
           <div className="row gap8 end">
-            <Button
+              <Button
               onClick={async () => {
+                let phoneDigits = (value) => (value || '').replace(/\D/g, '');
+                let phoneChanged = phoneDigits(s.phone) !== phoneDigits(a.phone);
                 if (!a.fromApi) {
                   n.updateProfile({
                     name: s.name,
@@ -2780,7 +3035,7 @@ export function ProfilePage({ go: e }) {
                   n.adoptSession(
                     await updateAccount({
                       name: s.name,
-                      phone: s.phone,
+                      phone: phoneChanged ? a.phone : s.phone,
                       city: s.city,
                       cities: s.cities,
                       prefs: s.prefs,
@@ -2789,6 +3044,13 @@ export function ProfilePage({ go: e }) {
                       notifications: l,
                     }),
                   );
+                  if (phoneChanged) {
+                    setPhoneCode('');
+                    setPhoneErr('');
+                    setPendingPhone(s.phone);
+                    toast('Enter the code to confirm your new mobile number', 'info');
+                    return;
+                  }
                   toast('Profile updated');
                 } catch (err) {
                   toast(err.message || 'Could not save the profile', 'err');
@@ -2801,6 +3063,84 @@ export function ProfilePage({ go: e }) {
         </div>
       </div>
       <Modal
+        open={!!pendingPhone}
+        onClose={() => {
+          if (phoneBusy) return;
+          o({
+            ...s,
+            phone: a.phone,
+          });
+          setPendingPhone('');
+        }}
+        title="Confirm your new mobile number"
+        footer={
+          <>
+            <Button
+              v="ghost"
+              onClick={() => {
+                if (phoneBusy) return;
+                o({
+                  ...s,
+                  phone: a.phone,
+                });
+                setPendingPhone('');
+              }}
+            >
+              Cancel
+            </Button>
+            <Button
+              disabled={phoneBusy || phoneCode.trim().length < 4}
+              onClick={async () => {
+                if (phoneBusy) return;
+                setPhoneBusy(true);
+                setPhoneErr('');
+                try {
+                  n.adoptSession(
+                    await verifyMobileOtp({
+                      purpose: 'change_phone',
+                      phone: pendingPhone,
+                      code: phoneCode.trim(),
+                    }),
+                  );
+                  o({
+                    ...s,
+                    phone: pendingPhone,
+                  });
+                  setPendingPhone('');
+                  toast('Mobile number updated');
+                } catch (err) {
+                  setPhoneErr((err && err.message) || 'That code is incorrect.');
+                } finally {
+                  setPhoneBusy(false);
+                }
+              }}
+            >
+              Confirm number
+            </Button>
+          </>
+        }
+      >
+        <div className="stack12">
+          <p className="small muted">
+            Enter the code sent by SMS. Your current number stays verified until this code matches.
+          </p>
+          <Input
+            label="Code"
+            value={phoneCode}
+            onChange={(g) => {
+              setPhoneCode(g.target.value);
+              setPhoneErr('');
+            }}
+          />
+          {phoneErr && (
+            <div className="form-err">
+              <Icon n="alert" s={15} />
+              {phoneErr}
+            </div>
+          )}
+        </div>
+      </Modal>
+      <Modal
         open={h}
         onClose={() => c(false)}
         title="Change password"
@@ -2810,16 +3150,27 @@ export function ProfilePage({ go: e }) {
               Cancel
             </Button>
             <Button
+              disabled={pwBusy}
               onClick={async () => {
+                if (pwBusy) return;
                 if (!a.fromApi) {
                   c(false);
-                  toast('Password for this prototype session is not stored by the account API', 'info');
+                  toast('Sign in to change the stored password', 'info');
+                  return;
+                }
+                if (!pw.current || !pw.next || !pw.confirm) {
+                  setPwErr('Enter your current password and a new password.');
                   return;
                 }
                 if (pw.next !== pw.confirm) {
                   setPwErr('Passwords do not match');
                   return;
                 }
+                if (pw.next.length < 8 || !/[A-Z]/.test(pw.next) || !/[0-9]/.test(pw.next)) {
+                  setPwErr('Use 8 or more characters with a capital letter and a number.');
+                  return;
+                }
+                setPwBusy(true);
                 try {
                   n.adoptSession(await changePassword(pw.current, pw.next));
                   setPw({
@@ -2827,10 +3178,13 @@ export function ProfilePage({ go: e }) {
                     next: '',
                     confirm: '',
                   });
+                  setPwErr('');
                   c(false);
                   toast('Password updated');
                 } catch (err) {
                   setPwErr(err.message || 'Could not update the password');
+                } finally {
+                  setPwBusy(false);
                 }
               }}
             >
@@ -2855,6 +3209,7 @@ export function ProfilePage({ go: e }) {
             label="New password"
             type="password"
             value={pw.next}
+            hint="Use 8 or more characters with a capital letter and a number."
             onChange={(g) =>
               setPw({
                 ...pw,
@@ -2885,14 +3240,69 @@ export function ProfilePage({ go: e }) {
   );
 }
 export function NotificationsPage({ go: e }) {
-  let { s: t, a: n } = useApp(),
+  let { s: t, a: n, toast } = useApp(),
     r = t.session.role,
+    live = !!(t.session && t.session.fromApi && (r === 'builder' || r === 'buyer' || r === 'admin')),
+    [busy, setBusy] = useState(false),
+    saving = useRef(false),
     [a, i] = useState('inbox'),
     [s, o] = useState('email'),
-    l = t.notifs[r],
-    m = l[0] || {
-      title: 'Group update',
-      body: '',
+    [templates, setTemplates] = useState([]);
+  useEffect(() => {
+    if (!live) return undefined;
+    let current = true;
+    let load =
+      r === 'builder' ? getBuilderNotifications : r === 'admin' ? getAdminNotifications : getNotifications;
+    load()
+      .then((data) => {
+        if (!current) return;
+        n.rememberBuilderNotes((data.notifications || []).map(asBuilderNote));
+      })
+      .catch(() => {
+        if (!current) return;
+        n.rememberBuilderNotes([]);
+      });
+    getNotificationTemplates()
+      .then((data) => {
+        if (current) setTemplates(data.templates || []);
+      })
+      .catch(() => {
+        if (current) setTemplates([]);
+      });
+    return () => {
+      current = false;
+    };
+  }, [live, r]);
+  let l = live ? t.builderNotes || [] : [],
+    waiting = live && t.builderNotes == null,
+    m = templates[0] ||
+      l[0] || {
+        title: 'Group update',
+        body: '',
+      },
+    run = (next, keys, after) => {
+      if (saving.current || !t.builderNotes) return;
+      let previous = t.builderNotes;
+      saving.current = true;
+      setBusy(true);
+      n.rememberBuilderNotes(next);
+      (r === 'builder'
+        ? markBuilderNotifications(keys)
+        : r === 'admin'
+          ? markAdminNotifications(keys)
+          : markNotifications(keys))
+        .then((data) => {
+          n.rememberBuilderNotes((data.notifications || []).map(asBuilderNote));
+          if (after) after();
+        })
+        .catch((err) => {
+          n.rememberBuilderNotes(previous);
+          toast((err && err.message) || 'Could not update the notifications', 'err');
+        })
+        .finally(() => {
+          saving.current = false;
+          setBusy(false);
+        });
     };
   return (
     <div className="page">
@@ -2909,7 +3319,22 @@ export function NotificationsPage({ go: e }) {
           },
         ]}
         actions={
-          <Button v="ghost" size="sm" onClick={() => n.markRead(r)}>
+          <Button
+            v="ghost"
+            size="sm"
+            disabled={busy}
+            onClick={() => {
+              if (!live) {
+                return;
+              }
+              let keys = l.filter((h) => !h.read).map((h) => h.id);
+              if (!keys.length) return;
+              run(
+                l.map((h) => ({ ...h, read: true })),
+                keys,
+              );
+            }}
+          >
             Mark all read
           </Button>
         }
@@ -2931,12 +3356,13 @@ export function NotificationsPage({ go: e }) {
       />
       {a === 'inbox' ? (
         <Card pad={false} className="mt16">
-          {l.map((h) => (
+          {!waiting &&
+            l.map((h) => (
             <div
               key={h.id}
               className={cx('notif', !h.read && 'unread')}
               onClick={() => {
-                (n.markRead(r, h.id),
+                let open = () =>
                   e(
                     h.to[0],
                     h.to[1]
@@ -2944,7 +3370,20 @@ export function NotificationsPage({ go: e }) {
                           id: h.to[1],
                         }
                       : void 0,
-                  ));
+                  );
+                if (!h.fromStore) {
+                  open();
+                  return;
+                }
+                if (h.read || saving.current) {
+                  if (!saving.current) open();
+                  return;
+                }
+                run(
+                  l.map((row) => (row.id === h.id ? { ...row, read: true } : row)),
+                  [h.id],
+                );
+                open();
               }}
             >
               <span className="notif-ic">
@@ -2958,7 +3397,7 @@ export function NotificationsPage({ go: e }) {
               {!h.read && <span className="unread-dot" />}
             </div>
           ))}
-          {!l.length && <EmptyState icon="bell" title="You're all caught up" />}
+          {!waiting && !l.length && <EmptyState icon="bell" title="You're all caught up" />}
         </Card>
       ) : (
         <div className="mt16">
@@ -2977,9 +3416,7 @@ export function NotificationsPage({ go: e }) {
           <div className="preview-wrap mt16">
             <EmailPreview ch={s} n={m} />
           </div>
-          <p className="xs muted center mt12">
-            Simulated previews — no messages are sent from this prototype.
-          </p>
+          <p className="xs muted center mt12">These previews are not sent.</p>
         </div>
       )}
     </div>
@@ -2990,7 +3427,7 @@ export const EmailPreview = ({ ch, n: t }) =>
     <div className="email-prev">
       <div className="email-top">
         <b>Ekatra</b>
-        <span className="xs">notifications@ekatra.example</span>
+        <span className="xs">Ekatra notifications</span>
       </div>
       <div className="email-body">
         <h3>{t.title}</h3>
@@ -3013,7 +3450,7 @@ export const EmailPreview = ({ ch, n: t }) =>
           {t.title}
           {'. '}
           {t.body}
-          {' Details: grpby.example/g1 -Reply STOP to opt out'}
+          {' Reply STOP to opt out'}
         </p>
       </div>
     </div>

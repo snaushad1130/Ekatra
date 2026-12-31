@@ -13,4 +13,25 @@ SOURCE list_explore_localities.sql
 SOURCE list_group_campaigns.sql
 SOURCE count_group_campaigns.sql
 SOURCE list_saved_cards.sql
+SOURCE list_compared_cards.sql
 SOURCE list_dashboard_recommendations.sql
+SOURCE list_builder_groups.sql
+SOURCE list_builder_projects.sql
+SOURCE list_builder_properties.sql
+SOURCE list_builder_offers.sql
+SOURCE list_builder_enquiries.sql
+SOURCE list_builder_visits.sql
+SOURCE list_buyer_visits.sql
+SOURCE list_builder_notifications.sql
+SOURCE list_buyer_notifications.sql
+SOURCE list_admin_notifications.sql
+SOURCE list_admin_audit.sql
+SOURCE get_platform_settings.sql
+SOURCE list_catalog_localities.sql
+SOURCE list_catalog_amenities.sql
+SOURCE list_group_members.sql
+SOURCE list_group_invites.sql
+SOURCE list_public_project_media.sql
+SOURCE list_recent_cards.sql
+SOURCE list_booking_documents.sql
+

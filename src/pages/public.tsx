@@ -3,15 +3,18 @@
 import { useEffect, useRef, useState } from 'react';
 import ekatraLogo from '../assets/ekatra-logo.png';
 import { heroSlides } from '../data/photos';
-import { CATEGORIES, CITIES, TESTIMONIALS } from '../data/seed';
-import { isGroupLive, maxSaving, useApp } from '../state/AppState';
+import { useApp } from '../state/AppState';
 import { sendContact } from '../api/contact';
+import { getMyComplaints, raiseComplaint } from '../api/complaints';
 import { getHome } from '../api/home';
+import { getCatalog } from '../api/catalog';
 import { googleClientId } from '../config';
 import {
   ApiError,
   loadGoogleScript,
   loginAccount,
+  requestPasswordReset,
+  resetAccountPassword,
   signInWithGoogle,
   verifyMobileOtp,
 } from '../api/identity';
@@ -27,7 +30,6 @@ import {
   Modal,
   Notice,
   OtpInput,
-  PropertyArt,
   SectionHead,
   Select,
   Spinner,
@@ -36,49 +38,29 @@ import {
   formatPrice,
   useIsMobile,
 } from '../components/ui';
-import { GroupCard, PropertyCard } from '../components/cards';
+import { GroupCard, PropertyCard, PropertyImage } from '../components/cards';
 export function HomePage({ go: e }) {
   let { s: t, sel, a: actions } = useApp(),
     r = useIsMobile(),
     [home, setHome] = useState(null),
+    [homeFailed, setHomeFailed] = useState(false),
     [a, i] = useState({
-      city: 'Hyderabad',
+      city: '',
       category: '',
       budget: '',
     }),
-    s = sel.publicProps(),
-    o = t.groups.filter((h) => isGroupLive(h) && h.type === 'Public'),
-    l = o.reduce((h, c) => h + maxSaving(c), 0),
-    cities = home ? home.cities : CITIES,
-    categories = home
-      ? home.categories
-      : CATEGORIES.map((h) => ({
-          ...h,
-          count: s.filter((c) => c.category === h.id).length,
-        })),
-    liveGroups = home ? home.groups : o.slice(0, 3),
-    featured = home ? home.properties : s.filter((h) => h.groupId).slice(0, 4),
-    builders = home ? home.builders : t.builders.filter((h) => h.verification === 'Approved'),
-    projects = home
-      ? home.projects
-      : t.projects
-          .filter((h) => h.status === 'Published')
-          .slice(-3)
-          .reverse(),
-    quotes = home ? home.testimonials : TESTIMONIALS,
-    savings = home ? home.kpis.estimatedSavings : l,
-    liveCount = home ? home.kpis.liveGroups : o.length,
-    interestedTotal = home
-      ? home.kpis.interestedBuyers
-      : o.reduce((h, c) => h + c.counts.interested, 0),
-    offersConfirmed = home
-      ? home.kpis.offersConfirmed
-      : t.groups.filter((h) =>
-          ['Offer confirmed', 'Booking in progress', 'Completed'].includes(h.status),
-        ).length,
-    verifiedBuilders = home
-      ? home.kpis.verifiedBuilders
-      : t.builders.filter((h) => h.verification === 'Approved').length,
+    cities = home ? home.cities : [],
+    categories = home ? home.categories : [],
+    liveGroups = home ? home.groups : [],
+    featured = home ? home.properties : [],
+    builders = home ? home.builders : [],
+    projects = home ? home.projects : [],
+    quotes = home ? home.testimonials : [],
+    savings = home ? home.kpis.estimatedSavings : 0,
+    liveCount = home ? home.kpis.liveGroups : 0,
+    interestedTotal = home ? home.kpis.interestedBuyers : 0,
+    offersConfirmed = home ? home.kpis.offersConfirmed : 0,
+    verifiedBuilders = home ? home.kpis.verifiedBuilders : 0,
     m = () =>
       e('explore', {
         filters: {
@@ -102,11 +84,21 @@ export function HomePage({ go: e }) {
         actions.adoptGuestHome(data.lookups);
         setHome(data);
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (live) setHomeFailed(true);
+      });
     return () => {
       live = false;
     };
   }, []);
+  if (!home && !homeFailed)
+    return (
+      <div className="page-public">
+        <div className="wrapx sec">
+          <Spinner />
+        </div>
+      </div>
+    );
   return (
     <div className="page-public">
       <section className="hero">
@@ -341,7 +333,7 @@ export function HomePage({ go: e }) {
                     : e('explore');
                 }}
               >
-                <PropertyArt kind={h.kind} seed={h.seed} className="proj-img" label={h.name} />
+                <PropertyImage p={{ ...h, title: h.name }} className="proj-img" />
                 <div className="card-pad">
                   <div className="eyebrow">{sel.builder(h.builderId).name}</div>
                   <h3>{h.name}</h3>
@@ -365,7 +357,7 @@ export function HomePage({ go: e }) {
             eyebrow="What people say"
             title="Testimonials"
             sub={
-              'Placeholder testimonials for this prototype \u2014 replace with verified customer quotes before launch.'
+              quotes.length ? 'Quotes stored from verified buyers.' : 'No testimonials stored yet.'
             }
           />
           <div className={r ? 'stack16' : 'grid3'}>
@@ -525,7 +517,7 @@ function Footer({ go }) {
           </div>
           <p className="muted-light small">Buy Together. Save Together.</p>
           <p className="muted-light xs">
-            A prototype. All builders, projects, people and prices are fictional sample data.
+            Group buying for verified buyers and builders.
           </p>
         </div>
         {!t && (
@@ -559,7 +551,7 @@ function Footer({ go }) {
         )}
       </div>
       <div className="wrapx footer-bottom xs">
-        © 2026 Ekatra (prototype) · Terms · Privacy · Grievance redressal
+        © 2026 Ekatra · Terms · Privacy · Grievance redressal
       </div>
     </footer>
   );
@@ -682,13 +674,9 @@ export function AboutPage({ go: e }) {
               ))}
             </div>
           </div>
-          <PropertyArt
-            kind="villa"
-            seed={6}
-            sky="dawn"
-            className="about-img"
-            label="Villa community"
-          />
+          <div className="about-img prop-empty">
+            <span>Buy Together. Save Together.</span>
+          </div>
         </div>
       </section>
       <Footer go={e} />
@@ -696,32 +684,87 @@ export function AboutPage({ go: e }) {
   );
 }
 export function ContactPage({ go: e }) {
-  let { toast } = useApp(),
+  let { toast, s: app } = useApp(),
+    session = app.session,
+    signed = !!(session && session.fromApi && (session.role === 'buyer' || session.role === 'builder')),
+    ownView = !!(session && session.fromApi && (session.role === 'buyer' || session.role === 'builder')),
     [n, r] = useState({
-      name: '',
+      name: signed ? session.name : '',
       email: '',
       topic: 'Buying a property',
+      against: '',
+      subject: '',
+      priority: 'Medium',
       msg: '',
     }),
     [a, i] = useState({}),
     [s, o] = useState(false),
     [l, m] = useState(false),
-    h = (c) => {
+    [mine, setMine] = useState(null),
+    [contact, setContact] = useState({ email: '', phone: '', hours: '', address: '' }),
+    concern = n.topic === 'Report a concern';
+  useEffect(() => {
+    let live = true;
+    getCatalog()
+      .then((data) => {
+        if (live) setContact(data.contact || { email: '', phone: '', hours: '', address: '' });
+      })
+      .catch(() => {
+        if (live) setContact({ email: '', phone: '', hours: '', address: '' });
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (!ownView) return undefined;
+    let current = true;
+    getMyComplaints()
+      .then((data) => {
+        if (current) setMine(data.complaints || []);
+      })
+      .catch(() => {
+        if (current) setMine([]);
+      });
+    return () => {
+      current = false;
+    };
+  }, [ownView]);
+  let h = (c) => {
       c.preventDefault();
       let w = {};
-      if (!n.name.trim()) w.name = 'Please enter your name';
-      if (!/^\S+@\S+\.\S+$/.test(n.email)) w.email = 'Enter a valid email address';
-      if (n.msg.trim().length < 10) w.msg = 'Please add a few more details (10+ characters)';
+      if (concern) {
+        if (!signed && !n.name.trim()) w.name = 'Please enter your name';
+        if (!n.against.trim()) w.against = 'Please say who this is against';
+        if (!n.subject.trim()) w.subject = 'Please enter a subject';
+        if (n.msg.trim().length < 10) w.msg = 'Please add a few more details (10+ characters)';
+      } else {
+        if (!n.name.trim()) w.name = 'Please enter your name';
+        if (!/^\S+@\S+\.\S+$/.test(n.email)) w.email = 'Enter a valid email address';
+        if (n.msg.trim().length < 10) w.msg = 'Please add a few more details (10+ characters)';
+      }
       i(w);
       if (Object.keys(w).length) return;
       m(true);
-      sendContact(n)
+      let send = concern
+        ? raiseComplaint({
+            name: signed ? session.name : n.name,
+            against: n.against,
+            subject: n.subject,
+            priority: n.priority,
+            details: n.msg,
+          }).then(() => {
+            if (!ownView) return;
+            return getMyComplaints().then((data) => setMine(data.complaints || []));
+          })
+        : sendContact(n);
+      send
         .then(() => {
           o(true);
-          toast('Message sent');
+          toast(concern ? 'Complaint stored' : 'Message sent');
         })
         .catch((err) => {
-          toast((err && err.message) || 'Could not send your message', 'error');
+          toast((err && err.message) || (concern ? 'Could not store the complaint' : 'Could not send your message'), 'error');
         })
         .finally(() => m(false));
     };
@@ -737,18 +780,23 @@ export function ContactPage({ go: e }) {
             </p>
             <div className="stack12 mt24">
               {[
-                ['mail', 'support@ekatra.example'],
-                ['phone', '+91 40 0000 0000 (sample)'],
-                ['clock', 'Mon\u2013Sat, 9:30 AM \u2013 7:00 PM IST'],
-                ['pin', 'Hitech City, Hyderabad'],
-              ].map(([c, w]) => (
-                <div key={w} className="row gap12">
+                ['mail', contact.email],
+                ['phone', contact.phone],
+                ['clock', contact.hours],
+                ['pin', contact.address],
+              ]
+                .filter(([, w]) => w)
+                .map(([c, w]) => (
+                <div key={c} className="row gap12">
                   <span className="stat-ic ic-navy">
                     <Icon n={c} s={17} />
                   </span>
                   {w}
                 </div>
               ))}
+              {!contact.email && !contact.phone && !contact.hours && !contact.address && (
+                <p className="xs muted">Support contact details are not stored yet.</p>
+              )}
             </div>
           </div>
           <Card>
@@ -758,20 +806,24 @@ export function ContactPage({ go: e }) {
                   <Icon n="check" s={28} w={2.4} />
                 </span>
                 <h3>
-                  {'Thanks, '}
-                  {n.name.split(' ')[0]}
+                  {concern ? 'Complaint stored' : 'Thanks, ' + n.name.split(' ')[0]}
                 </h3>
                 <p className="muted">
-                  We received your message and will reply by email.
+                  {concern
+                    ? 'Your complaint was stored.'
+                    : 'We received your message and will reply by email.'}
                 </p>
                 <Button
                   v="outline"
                   onClick={() => {
                     (o(false),
                       r({
-                        name: '',
+                        name: signed ? session.name : '',
                         email: '',
                         topic: 'Buying a property',
+                        against: '',
+                        subject: '',
+                        priority: 'Medium',
                         msg: '',
                       }));
                   }}
@@ -781,31 +833,35 @@ export function ContactPage({ go: e }) {
               </div>
             ) : (
               <form onSubmit={h} className="stack16" noValidate={true}>
-                <Input
-                  label="Full name"
-                  req={true}
-                  value={n.name}
-                  error={a.name}
-                  onChange={(c) =>
-                    r({
-                      ...n,
-                      name: c.target.value,
-                    })
-                  }
-                />
-                <Input
-                  label="Email"
-                  req={true}
-                  type="email"
-                  value={n.email}
-                  error={a.email}
-                  onChange={(c) =>
-                    r({
-                      ...n,
-                      email: c.target.value,
-                    })
-                  }
-                />
+                {!(concern && signed) && (
+                  <Input
+                    label="Full name"
+                    req={true}
+                    value={n.name}
+                    error={a.name}
+                    onChange={(c) =>
+                      r({
+                        ...n,
+                        name: c.target.value,
+                      })
+                    }
+                  />
+                )}
+                {!concern && (
+                  <Input
+                    label="Email"
+                    req={true}
+                    type="email"
+                    value={n.email}
+                    error={a.email}
+                    onChange={(c) =>
+                      r({
+                        ...n,
+                        email: c.target.value,
+                      })
+                    }
+                  />
+                )}
                 <Select
                   label="Topic"
                   value={n.topic}
@@ -823,8 +879,47 @@ export function ContactPage({ go: e }) {
                     'Other',
                   ]}
                 />
+                {concern && (
+                  <>
+                    <Input
+                      label="Against"
+                      req={true}
+                      value={n.against}
+                      error={a.against}
+                      onChange={(c) =>
+                        r({
+                          ...n,
+                          against: c.target.value,
+                        })
+                      }
+                    />
+                    <Input
+                      label="Subject"
+                      req={true}
+                      value={n.subject}
+                      error={a.subject}
+                      onChange={(c) =>
+                        r({
+                          ...n,
+                          subject: c.target.value,
+                        })
+                      }
+                    />
+                    <Select
+                      label="Priority"
+                      value={n.priority}
+                      onChange={(c) =>
+                        r({
+                          ...n,
+                          priority: c.target.value,
+                        })
+                      }
+                      options={['High', 'Medium', 'Low']}
+                    />
+                  </>
+                )}
                 <Textarea
-                  label="Message"
+                  label={concern ? 'Details' : 'Message'}
                   req={true}
                   value={n.msg}
                   error={a.msg}
@@ -836,12 +931,33 @@ export function ContactPage({ go: e }) {
                   }
                 />
                 <Button type="submit" disabled={l}>
-                  {l ? <Spinner /> : 'Send message'}
+                  {l ? <Spinner /> : concern ? 'Submit complaint' : 'Send message'}
                 </Button>
               </form>
             )}
           </Card>
         </div>
+        {ownView && (
+          <div className="mt24">
+            <h2 className="display-sm">Your complaints</h2>
+            {mine == null ? null : mine.length ? (
+              <Card pad={false} className="mt16">
+                {mine.map((row) => (
+                  <div key={row.id} className="doc-row">
+                    <span className="flex1 small">
+                      {row.subject}
+                      {' · '}
+                      {row.against}
+                    </span>
+                    <Badge>{row.status}</Badge>
+                  </div>
+                ))}
+              </Card>
+            ) : (
+              <p className="xs muted mt8">No complaints stored yet.</p>
+            )}
+          </div>
+        )}
       </section>
       <Footer go={e} />
     </div>
@@ -851,7 +967,7 @@ export function ForBuildersPage({ go: e }) {
   return (
     <div className="page-public">
       <section className="hero hero-sm">
-        <PropertyArt kind="office" seed={2} sky="dusk" className="hero-bg" />
+        <div className="hero-bg prop-empty" />
         <div className="hero-shade" />
         <div className="hero-inner wrapx">
           <Badge tone="gold">{'For builders & developers'}</Badge>
@@ -953,7 +1069,7 @@ function AuthLayout({ children, title, sub, wide }) {
     <div className="auth">
       {!r && (
         <div className="auth-art">
-          <PropertyArt kind="apartment" seed={9} sky="dusk" className="hero-bg" />
+          <div className="hero-bg prop-empty" />
           <div className="hero-shade" />
           <div className="auth-art-copy">
             <div className="logo light">
@@ -965,8 +1081,7 @@ function AuthLayout({ children, title, sub, wide }) {
               Save Together.
             </h2>
             <p>
-              Join verified buyers and builders on India's collective property marketplace
-              (prototype).
+              Join verified buyers and builders on India's collective property marketplace.
             </p>
           </div>
         </div>
@@ -1170,10 +1285,9 @@ export function LoginPage({ go: e, params }) {
       {mobile.asked ? (
         <div className="stack16">
           <Notice tone="info">
-            {'Simulated SMS to '}
+            {'SMS is not connected. A code was not sent to '}
             {mobile.cc} {mobile.number}
-            {'. Use code '}
-            <b>123456</b>.
+            {'.'}
           </Notice>
           <OtpInput
             value={mobile.code}
@@ -1448,7 +1562,6 @@ export function RegisterPage({ go: e, params }) {
 export function VerifyPage({ go, params }) {
   let { a: n, toast } = useApp(),
     a = params == null ? void 0 : params.form,
-    [i, s] = useState('email'),
     [o, l] = useState(''),
     [m, h] = useState(''),
     [c, w] = useState(false);
@@ -1459,17 +1572,6 @@ export function VerifyPage({ go, params }) {
       </AuthLayout>
     );
   let C = async () => {
-    if (i === 'email') {
-      if (o !== '123456') {
-        h('Incorrect code. In this prototype the code is 123456.');
-        return;
-      }
-      h('');
-      l('');
-      s('phone');
-      toast('Email verified');
-      return;
-    }
     w(true);
     try {
       let account = await verifyMobileOtp({
@@ -1493,21 +1595,15 @@ export function VerifyPage({ go, params }) {
   };
   return (
     <AuthLayout
-      title={i === 'email' ? 'Verify your email' : 'Verify your phone'}
-      sub={
-        i === 'email'
-          ? `We've sent a 6-digit code to ${a.email}.`
-          : `Enter the code sent by SMS to ${a.phone}.`
-      }
+      title="Verify your phone"
+      sub={`Enter the code sent by SMS to ${a.phone}.`}
     >
       <div className="steps-mini">
         <span className="on">1 Details</span>
-        <span className={i === 'email' ? 'cur' : 'on'}>2 Email</span>
-        <span className={i === 'phone' ? 'cur' : ''}>3 Phone</span>
+        <span className="cur">2 Phone</span>
       </div>
       <Notice tone="info">
-        {'Simulated verification \u2014 no message is actually sent. Use code '}
-        <b>123456</b>.
+        {'Phone verification uses the existing register code. No email code is required.'}
       </Notice>
       <OtpInput
         value={o}
@@ -1541,31 +1637,23 @@ export function VerifyPage({ go, params }) {
 export function ForgotPasswordPage({ go }) {
   let [t, n] = useState(''),
     [r, a] = useState(false),
-    [i, s] = useState('');
+    [i, s] = useState(''),
+    [busy, setBusy] = useState(false),
+    [done, setDone] = useState('');
   return (
     <AuthLayout
       title={r ? 'Check your inbox' : 'Forgot password'}
       sub={
         r
-          ? `If an account exists for ${t}, a reset link has been sent (simulated).`
-          : 'Enter your email and we will send you a reset link.'
+          ? done || 'If an account exists for that email, a reset link will be sent.'
+          : 'Enter your email and we will send you a reset link. The link expires in 10 minutes.'
       }
     >
       {r ? (
         <>
           <Notice tone="info">
-            No email is sent in this prototype. Open the simulated link below.
+            The reset link expires in 10 minutes. If it expires, request a fresh token.
           </Notice>
-          <Button
-            block={true}
-            onClick={() =>
-              go('reset', {
-                email: t,
-              })
-            }
-          >
-            Open reset link
-          </Button>
           <Button v="ghost" block={true} onClick={() => go('login')}>
             Back to sign in
           </Button>
@@ -1573,12 +1661,20 @@ export function ForgotPasswordPage({ go }) {
       ) : (
         <form
           className="stack16"
-          onSubmit={(o) => {
+          onSubmit={async (o) => {
             if ((o.preventDefault(), !/^\S+@\S+\.\S+$/.test(t))) {
               s('Enter a valid email address');
               return;
             }
-            a(true);
+            setBusy(true);
+            try {
+              setDone(await requestPasswordReset(t.trim()));
+              a(true);
+            } catch (err) {
+              s((err && err.message) || 'Could not send a reset link.');
+            } finally {
+              setBusy(false);
+            }
           }}
           noValidate={true}
         >
@@ -1591,8 +1687,8 @@ export function ForgotPasswordPage({ go }) {
               (n(o.target.value), s(''));
             }}
           />
-          <Button type="submit" block={true}>
-            Send reset link
+          <Button type="submit" block={true} disabled={busy}>
+            {busy ? 'Sending…' : 'Send reset link'}
           </Button>
           <a className="link center small" onClick={() => go('login')}>
             Back to sign in
@@ -1603,31 +1699,52 @@ export function ForgotPasswordPage({ go }) {
   );
 }
 export function ResetPasswordPage({ go, params }) {
-  let [n, r] = useState({
+  let token = ((params == null ? void 0 : params.token) || '').trim(),
+    [n, r] = useState({
       p: '',
       c: '',
     }),
     [a, i] = useState({}),
     [s, o] = useState(false),
-    l = (m) => {
-      m.preventDefault();
-      let h = {};
-      ((n.p.length < 8 || !/[0-9]/.test(n.p) || !/[A-Z]/.test(n.p)) &&
-        (h.p = 'Use 8+ characters with a capital letter and a number'),
-        n.c !== n.p && (h.c = 'Passwords do not match'),
-        i(h),
-        Object.keys(h).length || o(true));
-    };
+    [busy, setBusy] = useState(false),
+    [formErr, setFormErr] = useState('');
+  if (!token)
+    return (
+      <AuthLayout
+        title="Request a fresh token"
+        sub="This reset link is missing or no longer valid. Request a fresh token to continue."
+      >
+        <Button block={true} onClick={() => go('forgot')}>
+          Request a fresh token
+        </Button>
+        <Button v="ghost" block={true} onClick={() => go('login')}>
+          Back to sign in
+        </Button>
+      </AuthLayout>
+    );
+  let l = async (m) => {
+    m.preventDefault();
+    let h = {};
+    ((n.p.length < 8 || !/[0-9]/.test(n.p) || !/[A-Z]/.test(n.p)) &&
+      (h.p = 'Use 8+ characters with a capital letter and a number'),
+      n.c !== n.p && (h.c = 'Passwords do not match'),
+      i(h));
+    if (Object.keys(h).length) return;
+    setBusy(true);
+    setFormErr('');
+    try {
+      await resetAccountPassword(token, n.p);
+      o(true);
+    } catch (err) {
+      setFormErr((err && err.message) || 'This reset link is no longer valid. Request a fresh token.');
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <AuthLayout
       title={s ? 'Password updated' : 'Set a new password'}
-      sub={
-        s
-          ? 'You can now sign in with your new password.'
-          : params != null && params.email
-            ? 'For ' + params.email
-            : ''
-      }
+      sub={s ? 'You can now sign in with your new password.' : 'The reset link expires 10 minutes after it is sent.'}
     >
       {s ? (
         <>
@@ -1642,6 +1759,12 @@ export function ResetPasswordPage({ go, params }) {
         </>
       ) : (
         <form className="stack16" onSubmit={l} noValidate={true}>
+          {formErr && (
+            <div className="form-err">
+              <Icon n="alert" s={15} />
+              {formErr}
+            </div>
+          )}
           <Input
             label="New password"
             type="password"
@@ -1666,9 +1789,14 @@ export function ResetPasswordPage({ go, params }) {
               })
             }
           />
-          <Button type="submit" block={true}>
-            Update password
+          <Button type="submit" block={true} disabled={busy}>
+            {busy ? 'Updating…' : 'Update password'}
           </Button>
+          {formErr && (
+            <Button v="ghost" block={true} onClick={() => go('forgot')}>
+              Request a fresh token
+            </Button>
+          )}
         </form>
       )}
     </AuthLayout>

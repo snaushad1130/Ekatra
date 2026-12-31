@@ -25,6 +25,10 @@ class RegisterIn(BaseModel):
         return value
 
 
+class BuyerStatusIn(BaseModel):
+    status: Literal["Active", "Deactivated"]
+
+
 class LoginIn(BaseModel):
     email: EmailStr
     password: str = Field(min_length=1, max_length=72)
@@ -36,7 +40,7 @@ class LoginIn(BaseModel):
 
 
 class OtpIn(BaseModel):
-    purpose: Literal["register", "login"]
+    purpose: Literal["register", "login", "change_phone"]
     phone: str = Field(min_length=8, max_length=32)
     code: str = Field(min_length=4, max_length=12)
     role: Literal["buyer", "builder"] = "buyer"
@@ -103,11 +107,36 @@ class CompareIn(BaseModel):
     compared: bool
 
 
+class RecentIn(BaseModel):
+    id: str = Field(min_length=1, max_length=16)
+
+
 class PasswordIn(BaseModel):
     current_password: str = Field(min_length=1, max_length=72)
     new_password: str = Field(min_length=8, max_length=72)
 
     @field_validator("new_password")
+    @classmethod
+    def password_strength(cls, value: str) -> str:
+        if not re.search(r"[A-Z]", value) or not re.search(r"[0-9]", value):
+            raise ValueError("Use 8+ characters with a capital letter and a number")
+        return value
+
+
+class ForgotIn(BaseModel):
+    email: EmailStr
+
+    @field_validator("email")
+    @classmethod
+    def lower_email(cls, value: str) -> str:
+        return value.strip().lower()
+
+
+class ResetIn(BaseModel):
+    token: str = Field(min_length=16, max_length=128)
+    password: str = Field(min_length=8, max_length=72)
+
+    @field_validator("password")
     @classmethod
     def password_strength(cls, value: str) -> str:
         if not re.search(r"[A-Z]", value) or not re.search(r"[0-9]", value):

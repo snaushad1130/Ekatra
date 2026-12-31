@@ -1,27 +1,90 @@
-// App-wide state: seeded from src/data/seed.js, kept in memory only.
-import { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import {
-  AUDIT_LOG,
-  BOOKINGS,
-  BUILDERS,
-  BUYERS,
-  CATEGORIES,
-  COMPLAINTS,
-  ENQUIRIES,
-  GROUPS,
-  NOTIFICATIONS,
-  PROJECTS,
-  PROPERTIES,
-  TRANSACTIONS,
-  USERS,
-  VISITS,
-  categoryGroup,
-  categoryKind,
-} from '../data/seed';
+// App-wide state kept in memory and filled from the live API.
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { getBuilderNotifications } from '../api/builder';
+import { getAdminNotifications } from '../api/admin';
+import { getNotifications } from '../api/notifications';
 import { getAccount, logoutAccount, toSession } from '../api/identity';
 import { getCompare, getSaved, putCompare, putSaved } from '../api/listings';
+import { cancelVisit, createVisit, getVisits, rescheduleVisit } from '../api/visits';
+const categoryKind = (name) => {
+  let value = String(name || '').toLowerCase();
+  if (value.includes('villa')) return 'villa';
+  if (value.includes('house')) return 'house';
+  if (value.includes('farmhouse')) return 'farmhouse';
+  if (value.includes('farm')) return 'farm';
+  if (value.includes('agri')) return 'agri';
+  if (value.includes('plot')) return 'plot';
+  if (value.includes('office')) return 'office';
+  if (value.includes('retail') || value.includes('shop')) return 'retail';
+  if (value.includes('warehouse') || value.includes('industrial')) return 'warehouse';
+  if (value.includes('flat')) return 'flat';
+  return 'apartment';
+};
+const categoryGroup = (name) => {
+  let kind = categoryKind(name);
+  if (['plot', 'agri', 'farm', 'farmhouse'].includes(kind)) return 'Land';
+  if (['office', 'retail', 'commercial-plot'].includes(kind)) return 'Commercial';
+  if (kind === 'warehouse') return 'Industrial';
+  return 'Residential';
+};
+const noteWhen = (value) => {
+  if (!value) return '';
+  let then = new Date(String(value).replace(' ', 'T'));
+  if (Number.isNaN(then.getTime())) return '';
+  let seconds = (Date.now() - then.getTime()) / 1000;
+  if (seconds < 60) return 'Just now';
+  if (seconds < 3600) return `${Math.floor(seconds / 60)} min ago`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)} h ago`;
+  if (seconds < 172800) return 'Yesterday';
+  if (seconds < 604800) return `${Math.floor(seconds / 86400)} days ago`;
+  return then.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+};
+export const asBuilderNote = (row) => ({
+  id: row.id,
+  icon: row.icon,
+  title: row.title,
+  body: row.body,
+  when: noteWhen(row.created_at),
+  read: !!row.read,
+  to: row.page_id ? [row.page, row.page_id] : [row.page],
+  fromStore: true,
+});
+const loadInboxNotes = (update, role) => {
+  let load =
+    role === 'builder'
+      ? getBuilderNotifications
+      : role === 'admin'
+        ? getAdminNotifications
+        : getNotifications;
+  load()
+    .then((data) => {
+      update((state) => {
+        state.builderNotes = (data.notifications || []).map(asBuilderNote);
+      });
+    })
+    .catch(() => {
+      update((state) => {
+        state.builderNotes = [];
+      });
+    });
+};
 const AppContext = createContext(null);
 export const useApp = () => useContext(AppContext);
+const accountVisits = (rows, refId) =>
+  (rows || []).map((row) => ({
+    id: String(row.id),
+    buyerId: refId,
+    propertyId: row.propertyId,
+    propertyTitle: row.propertyTitle || '',
+    projectName: row.projectName || '',
+    locality: row.locality || '',
+    city: row.city || '',
+    builderName: row.builderName || '',
+    date: row.date,
+    slot: row.slot,
+    status: row.status,
+    note: row.note || '',
+  }));
 const deepClone = (e) =>
   typeof structuredClone == 'function' ? structuredClone(e) : JSON.parse(JSON.stringify(e));
 export const maxTierTarget = (e) => (e.tiers.length ? e.tiers[e.tiers.length - 1].n : e.maxBuyers);
@@ -48,6 +111,7 @@ export const currentPrice = (e) => {
 };
 export const maxSaving = (e) =>
   e.tiers.length ? e.regular - e.tiers[e.tiers.length - 1].price : 0;
+export const tierDiscount = (e, t) => (e && e.regular && t ? (e.regular - t.price) / e.regular : 0);
 export const isGroupLive = (e) =>
   [
     'Open',
@@ -75,19 +139,38 @@ const recomputeGroupStatus = (e) => (
           : 'Open'),
   e
 );
-export const costBreakdown = (e, t) => {
-  let n = ['Residential'].includes(categoryGroup(t.category)),
-    a = t.status === 'Under construction' ? (n ? 0.05 : 0.12) : 0,
-    i = t.category.includes('plot') || t.category.includes('land') ? 15e4 : n ? 45e4 : 6e5,
-    s = Math.round(e * a),
-    o = Math.round(e * 0.07);
+export const costBreakdown = (e, t, rates) => {
+  let stored = t && t.pricing,
+    charges = stored
+      ? Math.round((Number(stored.parking) || 0) + (Number(stored.club) || 0) + (Number(stored.other) || 0))
+      : 0,
+    residential = categoryGroup(t && t.category) === 'Residential',
+    underConstruction = t && t.status === 'Under construction',
+    gstPct = !rates
+      ? 0
+      : underConstruction
+        ? residential
+          ? Number(rates.gst_residential_uc) || 0
+          : Number(rates.gst_other_uc) || 0
+        : Number(rates.gst_ready) || 0,
+    stampPct =
+      stored && stored.reg != null && stored.reg !== ''
+        ? Number(stored.reg) || 0
+        : rates
+          ? Number(rates.stamp_duty_pct) || 0
+          : 0,
+    gstRate = gstPct / 100,
+    stampRate = stampPct / 100,
+    gst = Math.round(e * gstRate),
+    stamp = Math.round(e * stampRate);
   return {
     base: e,
-    charges: i,
-    gst: s,
-    gstRate: a,
-    stamp: o,
-    total: e + i + s + o,
+    charges,
+    gst,
+    gstRate,
+    stamp,
+    stampRate,
+    total: e + charges + gst + stamp,
   };
 };
 let idCounter = 100;
@@ -100,23 +183,20 @@ const nextId = (e) => e + ++idCounter;
 export function AppStateProvider({ children }) {
   var x;
   let [t, n] = useState(() => ({
-      builders: deepClone(BUILDERS),
-      projects: deepClone(PROJECTS),
-      properties: deepClone(PROPERTIES),
-      groups: deepClone(GROUPS),
-      buyers: deepClone(BUYERS),
-      users: deepClone(USERS),
-      enquiries: deepClone(ENQUIRIES),
-      visits: deepClone(VISITS),
-      bookings: deepClone(BOOKINGS),
-      transactions: deepClone(TRANSACTIONS),
-      complaints: deepClone(COMPLAINTS),
-      audit: deepClone(AUDIT_LOG),
-      notifs: deepClone(NOTIFICATIONS),
-      categories: CATEGORIES.map((p) => ({
-        ...p,
-        enabled: true,
-      })),
+      builders: [],
+      projects: [],
+      properties: [],
+      groups: [],
+      buyers: [],
+      users: [],
+      enquiries: [],
+      visits: [],
+      bookings: [],
+      complaints: [],
+      audit: [],
+      notifs: { buyer: [], builder: [], admin: [] },
+      builderNotes: null,
+      categories: [],
       settings: {
         maxGroupDays: 90,
         minTierGap: 2,
@@ -127,24 +207,14 @@ export function AppStateProvider({ children }) {
       },
       session: null,
       guestHome: null,
-      favs: ['p3', 'p5', 'p8'],
+      favs: [],
       compare: [],
-      recent: ['p1', 'p8', 'p6'],
-      joinedBy: {
-        b1: {
-          g1: true,
-          g10: true,
-          g12: true,
-          g7: true,
-        },
-      },
-      acceptedBy: {
-        b1: {
-          g7: true,
-        },
-      },
+      recent: [],
+      joinedBy: {},
+      acceptedBy: {},
     })),
     [r, a] = useState([]),
+    droppedVisits = useRef(new Set()),
     i = useCallback(
       (p) =>
         n((N) => {
@@ -203,12 +273,15 @@ export function AppStateProvider({ children }) {
       },
       loginAs(p) {
         let N = t.users.find((f) => f.role === p);
+        if (!N) return;
         i((f) => {
           f.session = {
             ...N,
           };
-          f.recent = ['p1', 'p8', 'p6'];
-          f.compare = ['p1', 'p3'];
+          f.recent = [];
+          f.compare = [];
+          f.visits = [];
+          f.builderNotes = null;
         });
       },
       logout() {
@@ -216,8 +289,19 @@ export function AppStateProvider({ children }) {
         i((p) => {
           p.session = null;
           p.compare = [];
+          p.visits = [];
+          p.builderNotes = null;
         });
         s('Signed out', 'info');
+      },
+      expireSession() {
+        t.session && t.session.fromApi && void logoutAccount();
+        i((p) => {
+          p.session = null;
+          p.compare = [];
+          p.visits = [];
+          p.builderNotes = null;
+        });
       },
       adoptSession(p) {
         let session = toSession(p);
@@ -225,6 +309,8 @@ export function AppStateProvider({ children }) {
           N.session = session;
           if (session.role === 'buyer') N.recent = [];
         });
+        if (session.role === 'builder' || session.role === 'buyer' || session.role === 'admin')
+          loadInboxNotes(i, session.role);
         if (session.role === 'buyer') {
           getSaved()
             .then((ids) => {
@@ -242,6 +328,18 @@ export function AppStateProvider({ children }) {
               });
             })
             .catch(() => undefined);
+          getVisits()
+            .then((rows) => {
+              if (!rows) return;
+              i((N) => {
+                N.visits = accountVisits(rows, session.refId);
+              });
+            })
+            .catch(() => {
+              i((N) => {
+                N.visits = [];
+              });
+            });
         }
       },
       emailExists: (p) => t.users.some((N) => N.email.toLowerCase() === p.toLowerCase()),
@@ -255,13 +353,13 @@ export function AppStateProvider({ children }) {
                 name: p.name,
                 email: p.email,
                 phone: p.phone,
-                city: 'Hyderabad',
+                city: '',
                 verified: true,
                 joined: '2026-11-22',
                 status: 'Active',
                 budget: [5e6, 1e7],
-                prefs: ['Apartment'],
-                cities: ['Hyderabad'],
+                prefs: [],
+                cities: [],
               }))
             : ((f = nextId('bd')),
               N.builders.push({
@@ -270,7 +368,7 @@ export function AppStateProvider({ children }) {
                 contact: p.name,
                 email: p.email,
                 phone: p.phone,
-                city: 'Hyderabad',
+                city: '',
                 since: 2026,
                 projectsDelivered: 0,
                 verification: 'Not submitted',
@@ -492,8 +590,6 @@ export function AppStateProvider({ children }) {
               date: '2026-11-22',
               steps: [
                 'Booking requested',
-                'Builder accepted',
-                'Token payment',
                 'Agreement for sale',
                 'Booking confirmed',
               ],
@@ -506,23 +602,6 @@ export function AppStateProvider({ children }) {
             o(f, m(f), 'Booking requested', v.name));
         }),
           s('Booking request submitted to the builder. No payment has been taken.'));
-      },
-      payToken(p) {
-        (i((N) => {
-          let f = N.bookings.find((v) => v.id === p);
-          ((f.step = 3),
-            (f.status = 'Agreement pending'),
-            N.transactions.unshift({
-              id: 'TXN-' + (90300 + idCounter++),
-              bookingId: p,
-              party: N.session.name,
-              amount: 5e5,
-              type: 'Token (simulated)',
-              status: 'Success',
-              date: '2026-11-22',
-            }));
-        }),
-          s('Simulated token payment recorded \u2014 no real money moved.'));
       },
       createGroup(p) {
         let N = nextId('g');
@@ -627,34 +706,124 @@ export function AppStateProvider({ children }) {
             });
         });
       },
-      requestVisit(p, N, f) {
-        (i((v) => {
-          (v.visits.unshift({
-            id: nextId('v'),
-            buyerId: v.session.refId,
+      requestVisit(p, N, f, key) {
+        let signedIn = t.session && t.session.fromApi && t.session.role === 'buyer';
+        if (!signedIn) {
+          i((v) => {
+            (v.visits.unshift({
+              id: nextId('v'),
+              buyerId: v.session.refId,
+              propertyId: p,
+              date: N,
+              slot: f,
+              status: 'Requested',
+              note: '',
+            }),
+              l(v, 'builder', 'cal', 'Site visit requested', `${v.session.name} \xB7 ${N}, ${f}`, [
+                'b-visits',
+              ]));
+          });
+          s('Site visit requested. The builder will confirm the slot.');
+          return;
+        }
+        let tempId = `new-${Date.now()}`;
+        let refId = t.session.refId;
+        i((v) => {
+          v.visits.unshift({
+            id: tempId,
+            buyerId: refId,
             propertyId: p,
             date: N,
             slot: f,
             status: 'Requested',
             note: '',
-          }),
-            l(v, 'builder', 'cal', 'Site visit requested', `${v.session.name} \xB7 ${N}, ${f}`, [
-              'b-visits',
-            ]));
-        }),
-          s('Site visit requested. The builder will confirm the slot.'));
+          });
+        });
+        return createVisit(p, N, f, key)
+          .then((rows) => {
+            let cancelNow = droppedVisits.current.has(tempId);
+            droppedVisits.current.delete(tempId);
+            if (!cancelNow) {
+              i((v) => {
+                v.visits = accountVisits(rows, refId);
+              });
+              s('Site visit requested. The builder will confirm the slot.');
+              return;
+            }
+            let created = rows.find(
+              (row) => row.propertyId === p && row.date === N && row.slot === f && row.status === 'Requested',
+            );
+            if (!created) {
+              i((v) => {
+                v.visits = accountVisits(rows, refId);
+              });
+              return;
+            }
+            return cancelVisit(created.id).then((next) => {
+              i((v) => {
+                v.visits = accountVisits(next, refId);
+              });
+              s('Site visit cancelled', 'info');
+            });
+          })
+          .catch((err) => {
+            droppedVisits.current.delete(tempId);
+            i((v) => {
+              v.visits = v.visits.filter((row) => row.id !== tempId);
+            });
+            s((err && err.message) || 'Could not request the visit', 'err');
+            throw err;
+          });
       },
       setVisit(p, N) {
+        let signedIn = t.session && t.session.fromApi && t.session.role === 'buyer';
+        if (!signedIn) {
+          i((f) => {
+            (Object.assign(
+              f.visits.find((v) => v.id === p),
+              N,
+            ),
+              N.status === 'Confirmed' &&
+                l(f, 'buyer', 'cal', 'Site visit confirmed', 'Your visit slot is confirmed.', [
+                  'visits',
+                ]));
+          });
+          return;
+        }
+        if (String(p).startsWith('new-')) {
+          if (N.status === 'Cancelled') droppedVisits.current.add(p);
+          i((f) => {
+            let row = f.visits.find((v) => v.id === p);
+            row && Object.assign(row, N);
+          });
+          return;
+        }
+        let previous = t.visits.find((v) => v.id === p);
+        let snapshot = previous ? { ...previous } : null;
         i((f) => {
-          (Object.assign(
-            f.visits.find((v) => v.id === p),
-            N,
-          ),
-            N.status === 'Confirmed' &&
-              l(f, 'buyer', 'cal', 'Site visit confirmed', 'Your visit slot is confirmed.', [
-                'visits',
-              ]));
+          let row = f.visits.find((v) => v.id === p);
+          row && Object.assign(row, N);
         });
+        let save =
+          N.status === 'Cancelled'
+            ? cancelVisit(p)
+            : rescheduleVisit(p, N.date, N.slot);
+        return save
+          .then((rows) => {
+            i((f) => {
+              f.visits = accountVisits(rows, f.session.refId);
+            });
+            s(N.status === 'Cancelled' ? 'Site visit cancelled' : 'Site visit rescheduled', 'info');
+          })
+          .catch((err) => {
+            i((f) => {
+              let row = f.visits.find((v) => v.id === p);
+              if (row && snapshot) Object.assign(row, snapshot);
+              else if (snapshot) f.visits.unshift(snapshot);
+            });
+            s((err && err.message) || 'Could not update the visit', 'err');
+            throw err;
+          });
       },
       enquire(p, N) {
         (i((f) => {
@@ -682,6 +851,11 @@ export function AppStateProvider({ children }) {
           );
         }),
           s('Profile updated'));
+      },
+      rememberBuilderNotes(rows) {
+        i((state) => {
+          state.builderNotes = rows;
+        });
       },
       markRead(p, N) {
         i((f) => {
@@ -865,9 +1039,9 @@ export function AppStateProvider({ children }) {
           let f = N.bookings.find((v) => v.id === p);
           if (
             (f.step === 0
-              ? ((f.step = 2), (f.status = 'Token pending'))
-              : f.step === 3 && ((f.step = 4), (f.status = 'Confirmed')),
-            f.step === 4)
+              ? ((f.step = 1), (f.status = 'Agreement pending'))
+              : f.step === 1 && ((f.step = 2), (f.status = 'Confirmed')),
+            f.step === 2)
           ) {
             let v = N.groups.find((g) => g.id === f.groupId);
             v && v.counts.confirmed++;
@@ -979,6 +1153,38 @@ export function AppStateProvider({ children }) {
           f.joinedBy[f.session.refId] = next;
         });
       },
+      adoptAcceptances(ids) {
+        i((f) => {
+          if (!f.session || !f.session.fromApi || f.session.role !== 'buyer') return;
+          let next = {};
+          (ids || []).forEach((id) => {
+            next[id] = true;
+          });
+          f.acceptedBy[f.session.refId] = next;
+        });
+      },
+      markAccepted(id) {
+        i((f) => {
+          if (!f.session || !f.session.fromApi || f.session.role !== 'buyer') return;
+          let next = { ...(f.acceptedBy[f.session.refId] || {}) };
+          next[id] = true;
+          f.acceptedBy[f.session.refId] = next;
+        });
+      },
+      adoptBookings(rows) {
+        i((f) => {
+          if (!f.session || !f.session.fromApi || f.session.role !== 'buyer') return;
+          let mine = f.session.refId;
+          f.bookings = f.bookings.filter((row) => row.buyerId !== mine).concat(rows || []);
+        });
+      },
+      rememberGroupStatus(id, status) {
+        i((f) => {
+          let home = f.guestHome;
+          if (!home || !home.groups || !home.groups[id] || !status) return;
+          home.groups[id] = { ...home.groups[id], status };
+        });
+      },
     },
     guestRow = (kind, id) => {
       let bag = t.guestHome && t.guestHome[kind];
@@ -1023,7 +1229,12 @@ export function AppStateProvider({ children }) {
           state.session = toSession(account);
           if (account.role === 'buyer') state.recent = [];
         });
+        if (account.role === 'builder' || account.role === 'admin') {
+          loadInboxNotes(i, account.role);
+          return;
+        }
         if (account.role !== 'buyer') return;
+        loadInboxNotes(i, 'buyer');
         getSaved()
           .then((ids) => {
             if (!live || !ids) return;
@@ -1040,6 +1251,19 @@ export function AppStateProvider({ children }) {
             });
           })
           .catch(() => undefined);
+        getVisits()
+          .then((rows) => {
+            if (!live || !rows) return;
+            i((state) => {
+              state.visits = accountVisits(rows, `api-${account.id}`);
+            });
+          })
+          .catch(() => {
+            if (!live) return;
+            i((state) => {
+              state.visits = [];
+            });
+          });
       })
       .catch(() => undefined);
     return () => {

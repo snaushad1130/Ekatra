@@ -6,3 +6,7 @@ class ContactIn(BaseModel):
     email: EmailStr
     topic: str = Field(min_length=1, max_length=80)
     message: str = Field(min_length=1, max_length=2000)
+
+
+class NotificationReadIn(BaseModel):
+    keys: list[str] = Field(min_length=1, max_length=50)
