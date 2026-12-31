@@ -4,6 +4,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.audit import record_user_audit
 from app.core.errors import AuthError
 
 LIST_LIMIT = 50
@@ -42,7 +43,7 @@ def load_admin_categories(db: Session) -> dict:
     }
 
 
-def add_category(db: Session, name: str, group: str) -> dict:
+def add_category(db: Session, name: str, group: str, actor=None) -> dict:
     cleaned = (name or "").strip()
     if len(cleaned) < 2 or len(cleaned) > 80:
         raise AuthError(422, "invalid_category", "Enter a category name.")
@@ -64,6 +65,7 @@ def add_category(db: Session, name: str, group: str) -> dict:
                 "sort_order": int(sort_order or 1),
             },
         )
+        record_user_audit(db, actor, "Added category", cleaned)
         db.commit()
     except IntegrityError:
         db.rollback()
@@ -71,7 +73,11 @@ def add_category(db: Session, name: str, group: str) -> dict:
     return load_admin_categories(db)
 
 
-def set_category_enabled(db: Session, category_id: int, enabled: bool) -> dict:
+def set_category_enabled(db: Session, category_id: int, enabled: bool, actor=None) -> dict:
+    row = db.execute(
+        text("SELECT name FROM categories WHERE id = :category_id"),
+        {"category_id": category_id},
+    ).mappings().first()
     result = db.execute(
         text("UPDATE categories SET enabled = :enabled WHERE id = :category_id"),
         {"enabled": 1 if enabled else 0, "category_id": category_id},
@@ -79,5 +85,11 @@ def set_category_enabled(db: Session, category_id: int, enabled: bool) -> dict:
     if result.rowcount == 0:
         db.rollback()
         raise AuthError(404, "not_found", "That category was not found.")
+    record_user_audit(
+        db,
+        actor,
+        "Enabled category" if enabled else "Hid category",
+        str((row or {}).get("name") or category_id),
+    )
     db.commit()
     return load_admin_categories(db)

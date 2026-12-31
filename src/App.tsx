@@ -71,7 +71,6 @@ import {
   AdminProjects,
   AdminReports,
   AdminSettings,
-  AdminTransactions,
   AdminVerification,
 } from './pages/admin';
 const ROUTES = {
@@ -122,7 +121,6 @@ const ROUTES = {
   'a-offers': [AdminPricing, 'admin', 'Pricing offers'],
   'a-monitor': [AdminGroupMonitor, 'admin', 'Group monitoring'],
   'a-bookings': [AdminBookings, 'admin', 'Bookings'],
-  'a-transactions': [AdminTransactions, 'admin', 'Transactions'],
   'a-complaints': [AdminComplaints, 'admin', 'Complaints'],
   'a-notifs': [AdminNotifications, 'admin', 'Notifications'],
   'a-reports': [AdminReports, 'admin', 'Reports'],
@@ -210,7 +208,6 @@ const ADMIN_NAV = [
     'Operations',
     [
       ['a-bookings', 'file', 'Bookings'],
-      ['a-transactions', 'wallet', 'Transactions'],
       ['a-complaints', 'flag', 'Complaints'],
       ['a-notifs', 'bell', 'Notifications'],
     ],
@@ -267,6 +264,44 @@ export default function App() {
     let Q = () => w(window.innerWidth);
     return (window.addEventListener('resize', Q), () => window.removeEventListener('resize', Q));
   }, []);
+  useEffect(() => {
+    let params = new URLSearchParams(window.location.search);
+    let token = (params.get('reset') || '').trim();
+    let group = (params.get('group') || '').trim();
+    let invite = (params.get('invite') || '').trim();
+    if (token) {
+      params.delete('reset');
+      let next = params.toString();
+      window.history.replaceState(
+        {},
+        '',
+        window.location.pathname + (next ? '?' + next : '') + window.location.hash,
+      );
+      s({
+        page: 'reset',
+        params: {
+          token,
+        },
+      });
+      return;
+    }
+    if (!group) return;
+    params.delete('group');
+    params.delete('invite');
+    let next = params.toString();
+    window.history.replaceState(
+      {},
+      '',
+      window.location.pathname + (next ? '?' + next : '') + window.location.hash,
+    );
+    s({
+      page: 'group',
+      params: {
+        id: group,
+        invite,
+      },
+    });
+  }, []);
   let S = c < 760,
     I = m ? m === 'mobile' : S,
     R = I && !S,
@@ -303,9 +338,23 @@ export default function App() {
           nextParams: i.params,
           reason: lt || 'Please sign in as a buyer to continue.',
         });
-      toast('This action is for buyer accounts. Switch role in the prototype controls.', 'info');
-    },
-    re = (Q) => {
+      toast('This action is for buyer accounts.', 'info');
+    };
+  useEffect(() => {
+    if (!e.session || !e.session.fromApi) return undefined;
+    let remaining = Math.max(0, (e.session.expiresAt || 0) - Date.now());
+    let timer = window.setTimeout(() => {
+      t.expireSession();
+      if (!AUTH_PAGES.includes(i.page))
+        M('login', {
+          next: i.page,
+          nextParams: i.params,
+          reason: 'Your session ended. Sign in to continue.',
+        });
+    }, remaining);
+    return () => window.clearTimeout(timer);
+  }, [e.session, i.page, i.params, t, M]);
+  let re = (Q) => {
       (Q === 'guest'
         ? (e.session && t.logout(),
           s({
@@ -331,14 +380,12 @@ export default function App() {
     : D === 'any' && !z
       ? (tt = <SignInRequired go={M} route={i} />)
       : D && D !== 'any' && D !== z
-        ? (tt = <AccessRestricted need={D} role={z} go={M} switchRole={re} />)
+        ? (tt = <AccessRestricted need={D} role={z} go={M} />)
         : (tt = <Re key={i.page + JSON.stringify(i.params)} go={M} params={i.params} />);
   let Wt =
-      e.session && e.session.fromApi && z === 'builder'
+      e.session && e.session.fromApi
         ? (e.builderNotes || []).filter((Q) => !Q.read).length
-        : z && !(e.session && e.session.fromApi)
-          ? e.notifs[z].filter((Q) => !Q.read).length
-          : 0,
+        : 0,
     Kt = AUTH_PAGES.includes(i.page),
     ws = {
       go: M,
@@ -393,7 +440,7 @@ export default function App() {
                   Sign in
                 </Button>
               )}
-              <IconButton n="settings" label="Prototype controls" onClick={() => N(true)} />
+              <IconButton n="settings" label="Layout" onClick={() => N(true)} />
             </div>
           </header>
         )}
@@ -401,7 +448,7 @@ export default function App() {
           <header className="m-header clear">
             <IconButton n="left" label="Back" onClick={U} />
             <span />
-            <IconButton n="settings" label="Prototype controls" onClick={() => N(true)} />
+            <IconButton n="settings" label="Layout" onClick={() => N(true)} />
           </header>
         )}
         <main className={cx('scroll', wn && !Kt && 'with-tabs')} ref={g}>
@@ -457,12 +504,9 @@ export default function App() {
         <PrototypeControls
           open={p}
           onClose={() => N(false)}
-          role={z}
-          switchRole={re}
           force={m}
           setForce={h}
           realMobile={S}
-          go={M}
         />
         <Toasts items={toasts} />
       </div>
@@ -476,7 +520,7 @@ export default function App() {
         (['group'].includes(i.page) && Ft)),
     yf = (
       <div className="app-root d">
-        <PrototypeBar role={z} switchRole={re} force={m} setForce={h} />
+        <PrototypeBar force={m} setForce={h} />
         {hf ? (
           <div className="portal">
             <aside className="sidebar">
@@ -672,7 +716,7 @@ export default function App() {
       <NavContext.Provider value={ws}>
         {R ? (
           <div className="frame-stage">
-            <PrototypeBar role={z} switchRole={re} force={m} setForce={h} />
+            <PrototypeBar force={m} setForce={h} />
             <div className="frame-wrap">
               <div className="phone">
                 <div className="notch" />
@@ -728,27 +772,10 @@ function SideNav({ groups, route, go }) {
     </nav>
   );
 }
-function PrototypeBar({ role, switchRole, force, setForce }) {
+function PrototypeBar({ force, setForce }) {
   return (
     <div className="protobar">
-      <span className="pb-tag">PROTOTYPE</span>
-      <span className="pb-l">View as</span>
-      <div className="seg dark">
-        {[
-          ['guest', 'Guest'],
-          ['buyer', 'Buyer'],
-          ['builder', 'Builder'],
-          ['admin', 'Admin'],
-        ].map(([a, i]) => (
-          <button
-            key={a}
-            className={(role || 'guest') === a ? 'on' : ''}
-            onClick={() => switchRole(a)}
-          >
-            {i}
-          </button>
-        ))}
-      </div>
+      <span className="pb-tag">EKATRA</span>
       <span className="pb-l">Layout</span>
       <div className="seg dark">
         <button className={force !== 'mobile' ? 'on' : ''} onClick={() => setForce(null)}>
@@ -760,36 +787,18 @@ function PrototypeBar({ role, switchRole, force, setForce }) {
           Mobile
         </button>
       </div>
-      <span className="pb-note">Simulated data · no real auth, payments or messages</span>
+      <span className="pb-note">Layout preview</span>
     </div>
   );
 }
-function PrototypeControls({ open: e, onClose: t, role, switchRole, force, setForce, realMobile }) {
+function PrototypeControls({ open: e, onClose: t, force, setForce, realMobile }) {
   return (
     <Modal
       open={e}
       onClose={t}
-      title="Prototype controls"
-      sub={'Simulated data \u2014 no real authentication, payments or messages.'}
+      title="Layout"
+      sub="Switch the desktop or mobile layout."
     >
-      <b className="small">View as</b>
-      <div className="role-grid mt8">
-        {[
-          ['guest', 'globe', 'Guest'],
-          ['buyer', 'home', 'Buyer'],
-          ['builder', 'building', 'Builder'],
-          ['admin', 'shield', 'Admin'],
-        ].map(([o, l, m]) => (
-          <button
-            key={o}
-            className={cx('role-card sm', (role || 'guest') === o && 'on')}
-            onClick={() => switchRole(o)}
-          >
-            <Icon n={l} s={18} />
-            <b>{m}</b>
-          </button>
-        ))}
-      </div>
       {!realMobile && (
         <>
           <b className="small mt16 block">Layout</b>
@@ -816,7 +825,7 @@ function PrototypeControls({ open: e, onClose: t, role, switchRole, force, setFo
         </>
       )}
       <p className="xs muted mt16">
-        Sample roles in this bar stay in the browser. Sign-in uses the account API.
+        Sign in with a stored account to use live pages.
       </p>
     </Modal>
   );
@@ -849,7 +858,7 @@ function SignInRequired({ go, route }) {
     </div>
   );
 }
-function AccessRestricted({ need, role, go, switchRole }) {
+function AccessRestricted({ need, role, go }) {
   return (
     <div className="page narrow">
       <EmptyState
@@ -862,10 +871,8 @@ function AccessRestricted({ need, role, go, switchRole }) {
               {'Go to my '}
               {role === 'buyer' ? 'dashboard' : role === 'builder' ? 'portal' : 'console'}
             </Button>
-            <Button v="outline" onClick={() => switchRole(need)}>
-              {'Switch to '}
-              {need}
-              {' (prototype)'}
+            <Button v="outline" onClick={() => go('login')}>
+              Sign in
             </Button>
           </div>
         }

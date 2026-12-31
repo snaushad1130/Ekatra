@@ -1,6 +1,7 @@
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.core.audit import record_user_audit
 from app.core.errors import AuthError
 
 LIST_LIMIT = 50
@@ -12,7 +13,10 @@ def load_admin_projects(db: Session) -> dict:
         text(
             "SELECT p.seed_key, p.name, b.name AS builder_name, p.city, p.locality, "
             "p.category, p.kind, p.art_seed, p.available_units, p.total_units, "
-            "p.rera, p.status "
+            "p.rera, p.status, "
+            "(SELECT m.id FROM project_media AS m WHERE m.project_id = p.id "
+            "AND m.status = 'Live' AND m.kind IN ('Project images', 'Property images') "
+            "ORDER BY m.id DESC LIMIT 1) AS cover_media_id "
             "FROM projects AS p "
             "INNER JOIN builders AS b ON b.id = p.builder_id "
             "WHERE b.verification = 'Approved' "
@@ -32,6 +36,7 @@ def load_admin_projects(db: Session) -> dict:
                 "category": str(row["category"] or ""),
                 "kind": str(row["kind"] or ""),
                 "art_seed": int(row["art_seed"] or 0),
+                "cover_media_id": str(row["cover_media_id"]) if row.get("cover_media_id") else "",
                 "available_units": int(row["available_units"] or 0),
                 "total_units": int(row["total_units"] or 0),
                 "rera": str(row["rera"] or ""),
@@ -42,12 +47,12 @@ def load_admin_projects(db: Session) -> dict:
     }
 
 
-def decide_project(db: Session, seed_key: str, status: str) -> dict:
+def decide_project(db: Session, seed_key: str, status: str, actor=None) -> dict:
     if status not in ("Published", "Rejected"):
         raise AuthError(422, "invalid_status", "That decision is not available.")
     row = db.execute(
         text(
-            "SELECT p.id, p.status, b.verification "
+            "SELECT p.id, p.name, p.status, b.verification "
             "FROM projects AS p "
             "INNER JOIN builders AS b ON b.id = p.builder_id "
             "WHERE p.seed_key = :seed_key"
@@ -78,5 +83,6 @@ def decide_project(db: Session, seed_key: str, status: str) -> dict:
             ),
             {"project_id": int(row["id"])},
         )
+    record_user_audit(db, actor, "Project → " + status, str(row["name"] or seed_key))
     db.commit()
     return load_admin_projects(db)

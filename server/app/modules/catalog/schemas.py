@@ -134,3 +134,17 @@ class ProjectDecisionIn(BaseModel):
 
 class ListingDecisionIn(BaseModel):
     status: Literal["Published", "Rejected"]
+
+
+class PlatformSettingsIn(BaseModel):
+    max_group_days: int = Field(ge=1, le=365)
+    min_tier_gap: int = Field(ge=1, le=50)
+    require_phone: bool
+    auto_expire: bool
+    moderation: bool
+    platform_fee: float = Field(ge=0, le=100)
+    disclaimer: str = Field(min_length=1, max_length=500)
+    support_email: str = Field(default="", max_length=255)
+    support_phone: str = Field(default="", max_length=32)
+    support_hours: str = Field(default="", max_length=120)
+    support_address: str = Field(default="", max_length=200)

@@ -30,6 +30,19 @@ BEGIN
     UNION ALL
 
     SELECT
+      CONCAT('join:', m.id),
+      'Buyer joined a group',
+      g.name,
+      m.created_at,
+      'users',
+      'b-groups'
+    FROM group_members AS m
+    INNER JOIN groups AS g ON g.id = m.group_id
+    WHERE g.builder_id = owner_id
+
+    UNION ALL
+
+    SELECT
       CONCAT('visit:', v.id),
       'Site visit requested',
       CONCAT(COALESCE(NULLIF(u.name, ''), 'Buyer'), ' · ', v.visit_on, ', ', v.slot),

@@ -18,6 +18,12 @@ from app.modules.catalog.builder_profile import (
     store_builder_logo,
     submit_builder_verification,
 )
+from app.modules.catalog.builder_media import (
+    list_project_media,
+    project_media_file,
+    remove_project_media,
+    store_project_media,
+)
 from app.modules.catalog.builder_portal import (
     create_builder_project,
     create_builder_offer,
@@ -119,6 +125,61 @@ def save_pricing(
 ) -> dict:
     try:
         return save_builder_pricing(db, user, listing_id, data, client_ip(request))
+    except AuthError as error:
+        fail(error)
+
+
+@router.get("/projects/{seed_key}/media")
+def read_project_media(
+    seed_key: str,
+    offset: int = Query(default=0, ge=0, le=10000),
+    user: User = Depends(require_builder),
+    db: Session = Depends(get_db),
+) -> dict:
+    try:
+        return list_project_media(db, user, seed_key, offset)
+    except AuthError as error:
+        fail(error)
+
+
+@router.post("/projects/{seed_key}/media")
+async def upload_project_media(
+    seed_key: str,
+    kind: str = Form(...),
+    file: UploadFile = File(...),
+    user: User = Depends(require_builder),
+    db: Session = Depends(get_db),
+) -> dict:
+    payload = await file.read(10 * 1024 * 1024 + 1)
+    name = file.filename
+    await file.close()
+    try:
+        return store_project_media(db, user, seed_key, kind, payload, name)
+    except AuthError as error:
+        fail(error)
+
+
+@router.get("/media/{media_id}")
+def read_media_file(
+    media_id: str,
+    user: User = Depends(require_builder),
+    db: Session = Depends(get_db),
+) -> FileResponse:
+    try:
+        path = project_media_file(db, user, media_id)
+    except AuthError as error:
+        fail(error)
+    return FileResponse(path, media_type=_media_type(path), filename=path.name)
+
+
+@router.patch("/media/{media_id}")
+def hide_media_file(
+    media_id: str,
+    user: User = Depends(require_builder),
+    db: Session = Depends(get_db),
+) -> dict:
+    try:
+        return remove_project_media(db, user, media_id)
     except AuthError as error:
         fail(error)
 
@@ -269,6 +330,7 @@ _MEDIA = {
     ".png": "image/png",
     ".webp": "image/webp",
     ".pdf": "application/pdf",
+    ".mp4": "video/mp4",
 }
 
 

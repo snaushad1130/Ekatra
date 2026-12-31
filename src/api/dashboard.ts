@@ -10,6 +10,7 @@ export type DashboardPayload = {
   savedCount: number;
   saved: HomeProperty[];
   recommendations: HomeProperty[];
+  recent: HomeProperty[];
   lookups: HomeLookups;
 };
 
@@ -68,6 +69,8 @@ type PropertyRow = {
   status: string;
   listing_status: string;
   art_seed: number;
+  inventory?: number;
+  cover_media_id?: string;
   group_seed: string;
   group_name: string;
   group_type: string;
@@ -85,6 +88,9 @@ type PropertyRow = {
   possession: string;
   project_status: string;
   rera: string;
+  project_address?: string;
+  total_units?: number;
+  available_units?: number;
   builder_seed: string;
   builder_name: string;
   since_year: number;
@@ -101,6 +107,7 @@ type DashboardResponse = {
   saved_count: number;
   saved: PropertyRow[];
   recommendations: PropertyRow[];
+  recent?: PropertyRow[];
 };
 
 const tiersOf = (rows: TierRow[]): HomeTier[] =>
@@ -133,6 +140,8 @@ const addProperty = (lookups: HomeLookups, row: PropertyRow): HomeProperty => {
     status: row.status,
     listingStatus: row.listing_status,
     seed: row.art_seed,
+    coverMediaId: row.cover_media_id || '',
+    inventory: row.inventory || 0,
   };
   const project: HomeProject = {
     id: row.project_seed,
@@ -146,6 +155,9 @@ const addProperty = (lookups: HomeLookups, row: PropertyRow): HomeProperty => {
     possession: row.possession,
     status: row.project_status,
     rera: row.rera,
+    address: row.project_address || '',
+    totalUnits: row.total_units || 0,
+    availableUnits: row.available_units || 0,
   };
   const builder: HomeBuilder = {
     id: row.builder_seed,
@@ -259,6 +271,7 @@ export const getDashboard = async (): Promise<DashboardPayload> => {
     savedCount: body.saved_count || 0,
     saved: (body.saved || []).map((row) => addProperty(lookups, row)),
     recommendations: (body.recommendations || []).map((row) => addProperty(lookups, row)),
+    recent: (body.recent || []).map((row) => addProperty(lookups, row)),
     lookups,
   };
 };

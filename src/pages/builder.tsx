@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Builder portal pages.
 import { useEffect, useRef, useState } from 'react';
-import { AMENITIES, CATEGORIES, CITIES, LOCALITIES, categoryGroup, categoryKind } from '../data/seed';
+import { getCatalog } from '../api/catalog';
 import { isGroupLive, maxTierTarget, nextTier, reachedTierIndex, useApp } from '../state/AppState';
 import {
   Avatar,
@@ -23,7 +23,6 @@ import {
   Notice,
   PageHead,
   ProgressBar,
-  PropertyArt,
   SectionHead,
   Select,
   StatCard,
@@ -38,7 +37,7 @@ import {
   useIsMobile,
 } from '../components/ui';
 import { GroupCounts, PropertyImage, TierLadder } from '../components/cards';
-import { builderLogoSrc, createBuilderOffer, createBuilderProject, createBuilderProperty, getBuilderAnalytics, getBuilderBookings, getBuilderDashboard, getBuilderEnquiries, getBuilderOffers, getBuilderProfile, getBuilderProjects, getBuilderProperties, getBuilderVisits, postBuilderGroupUpdate, saveBuilderPricing, setBuilderGroupStatus, setBuilderGroupTier, submitBuilderVerification, updateBuilderBooking, updateBuilderEnquiry, updateBuilderOffer, updateBuilderProfile, updateBuilderVisit, uploadBuilderDocument, uploadBuilderLogo } from '../api/builder';
+import { builderLogoSrc, builderMediaSrc, createBuilderOffer, createBuilderProject, createBuilderProperty, getBuilderAnalytics, getBuilderBookings, getBuilderDashboard, getBuilderEnquiries, getBuilderMedia, getBuilderOffers, getBuilderProfile, getBuilderProjects, getBuilderProperties, getBuilderVisits, postBuilderGroupUpdate, removeBuilderMedia, saveBuilderPricing, setBuilderGroupStatus, setBuilderGroupTier, submitBuilderVerification, updateBuilderBooking, updateBuilderEnquiry, updateBuilderOffer, updateBuilderProfile, updateBuilderVisit, uploadBuilderDocument, uploadBuilderLogo, uploadBuilderMedia } from '../api/builder';
 const useBuilderData = () => {
   let { s, sel } = useApp(),
     n = sel.me();
@@ -85,7 +84,7 @@ export function BuilderDashboard({ go: e }) {
       let p = nextTier(x);
       return p && p.n - x.counts.verified <= 3;
     }),
-    C = h.filter((x) => x.step >= 2).reduce((x, p) => x + p.price, 0),
+    C = h.filter((x) => x.step >= 1).reduce((x, p) => x + p.price, 0),
     live = !!r.fromApi,
     greeting = (live ? r.name : r.contact).split(' ')[0],
     [board, setBoard] = useState(null);
@@ -307,7 +306,7 @@ export function BuilderDashboard({ go: e }) {
                       v: x.interested,
                     }))
                   : projects.map((x) => ({
-                      l: x.name.replace('Aurevia ', '').slice(0, 10),
+                      l: x.name.slice(0, 10),
                       v: groups
                         .filter((p) => p.projectId === x.id)
                         .reduce((p, N) => p + N.counts.interested, 0),
@@ -316,10 +315,9 @@ export function BuilderDashboard({ go: e }) {
               h={150}
             />
           </Card>
-          {!live && (
           <Card>
             <SectionHead title="Activity" />
-            {t.notifs.builder.slice(0, 5).map((x) => (
+            {(live ? t.builderNotes || [] : []).slice(0, 5).map((x) => (
               <div
                 key={x.id}
                 className={cx('notif-mini', !x.read && 'unread')}
@@ -337,7 +335,6 @@ export function BuilderDashboard({ go: e }) {
               </div>
             ))}
           </Card>
-          )}
         </div>
       </div>
     </div>
@@ -414,7 +411,7 @@ export function BuilderVerificationPage({ go: e }) {
             contact: me.contact,
             email: me.email,
             phone: me.phone,
-            address: me.address || 'Plot 12, Hitech City Road, Hyderabad 500081',
+            address: me.address || '',
             website: me.website,
             reg: me.reg,
             rera: me.rera,
@@ -605,7 +602,7 @@ export function BuilderVerificationPage({ go: e }) {
           <Notice tone="info">
             {live
               ? 'Submitted. An administrator will review the documents.'
-              : 'Submitted. An administrator will review within 2 business days (sign in as Admin to approve in this prototype).'}
+              : 'Submitted. An administrator will review the documents.'}
           </Notice>
         )}
         <div className="legend-row xs muted">
@@ -894,9 +891,26 @@ const asProject = (row) => ({
   totalUnits: row.total_units,
   availableUnits: row.available_units,
   seed: row.art_seed,
+  coverMediaId: row.cover_media_id || '',
   amenities: row.amenities || [],
   listings: row.listings,
   groupCount: row.groups,
+  fromStore: true,
+});
+const asListing = (row) => ({
+  id: row.id,
+  title: row.title,
+  category: row.category,
+  config: row.config,
+  price: row.price,
+  area: row.area,
+  inventory: row.inventory,
+  listingStatus: row.listing_status,
+  seed: row.art_seed,
+  coverMediaId: row.cover_media_id || '',
+  kind: row.kind,
+  projectId: row.project_id,
+  projectName: row.project_name,
   fromStore: true,
 });
 const rememberProjects = (actions, state, rows) => {
@@ -997,7 +1011,7 @@ export function BuilderProjectsPage({ go: e, params }) {
               })
             }
           >
-            <PropertyArt kind={c.kind} seed={c.seed} className="proj-img" label={c.name} />
+            <PropertyImage p={{ ...c, title: c.name }} className="proj-img" />
             <div className="card-pad">
               <div className="row between gap8">
                 <span className="eyebrow">{c.category}</span>
@@ -1086,7 +1100,7 @@ export function BuilderProjectsPage({ go: e, params }) {
             id: `new-${key}`,
             name: form.name,
             category: form.category,
-            kind: categoryKind(form.category),
+            kind: form.kind || 'apartment',
             city: form.city,
             locality: form.locality,
             construction: form.construction,
@@ -1141,24 +1155,39 @@ function NewProjectModal({ open: e, onClose: t, onDone, onSave, me }) {
     i = {
       name: '',
       desc: '',
-      category: 'Apartment',
-      city: 'Hyderabad',
-      locality: 'Kokapet',
+      category: '',
+      city: '',
+      locality: '',
       address: '',
       rera: '',
       totalUnits: 50,
       possession: '2028-06',
       construction: 'Under construction',
-      amenities: ['Swimming pool', 'Gym'],
+      amenities: [],
       builderId: me.id,
     },
     [s, o] = useState(i),
     [l, m] = useState({}),
+    [catalog, setCatalog] = useState({ cities: [], categories: [], amenities: [], localities: [] }),
     [h, c] = useState({
       img: 0,
       vid: 0,
       bro: 0,
     });
+  useEffect(() => {
+    if (!e) return undefined;
+    let live = true;
+    getCatalog(s.city)
+      .then((data) => {
+        if (live) setCatalog(data);
+      })
+      .catch(() => {
+        if (live) setCatalog({ cities: [], categories: [], amenities: [], localities: [] });
+      });
+    return () => {
+      live = false;
+    };
+  }, [e, s.city]);
   return (
     useEffect(() => {
       if (!e) return;
@@ -1190,6 +1219,9 @@ function NewProjectModal({ open: e, onClose: t, onDone, onSave, me }) {
                 if (
                   (s.name.trim().length < 3 && (C.name = 'Enter a project name'),
                   s.address.trim() || (C.address = 'Enter the project address'),
+                  !s.category && (C.category = 'Choose a category'),
+                  !s.city && (C.city = 'Choose a city'),
+                  s.locality.trim().length < 2 && (C.locality = 'Enter a locality'),
                   +s.totalUnits < 1 && (C.totalUnits = 'At least 1 unit'),
                   m(C),
                   Object.keys(C).length)
@@ -1237,7 +1269,8 @@ function NewProjectModal({ open: e, onClose: t, onDone, onSave, me }) {
                 category: C.target.value,
               })
             }
-            options={CATEGORIES.map((C) => C.id)}
+            options={['', ...(catalog.categories || []).map((C) => C.name)]}
+            error={l.category}
           />
           <div className="span2">
             <Textarea
@@ -1258,21 +1291,22 @@ function NewProjectModal({ open: e, onClose: t, onDone, onSave, me }) {
               o({
                 ...s,
                 city: C.target.value,
-                locality: LOCALITIES[C.target.value][0],
+                locality: '',
               })
             }
-            options={CITIES}
+            options={['', ...(catalog.cities || [])]}
+            error={l.city}
           />
-          <Select
+          <Input
             label="Location / locality"
             value={s.locality}
+            error={l.locality}
             onChange={(C) =>
               o({
                 ...s,
                 locality: C.target.value,
               })
             }
-            options={LOCALITIES[s.city]}
           />
           <div className="span2">
             <Input
@@ -1338,7 +1372,7 @@ function NewProjectModal({ open: e, onClose: t, onDone, onSave, me }) {
             <Field label="Amenities">
               <Chips
                 multi={true}
-                options={AMENITIES}
+                options={catalog.amenities || []}
                 value={s.amenities}
                 onChange={(C) =>
                   o({
@@ -1381,19 +1415,64 @@ function NewProjectModal({ open: e, onClose: t, onDone, onSave, me }) {
   );
 }
 export function BuilderProjectPage({ go: e, params }) {
-  let { s: n, sel } = useApp(),
-    a = sel.proj(params == null ? void 0 : params.id),
+  let { toast } = useApp(),
+    projectId = params == null ? void 0 : params.id,
     [i, s] = useState('inventory'),
-    [o, l] = useState(false);
-  if (!a)
+    [o, l] = useState(false),
+    [phase, setPhase] = useState('loading'),
+    [project, setProject] = useState(null),
+    [listings, setListings] = useState([]),
+    [groups, setGroups] = useState([]);
+  let load = (alive) => {
+    setPhase('loading');
+    return Promise.all([getBuilderProjects(), getBuilderProperties(), getBuilderOffers()])
+      .then(([owned, stored, offers]) => {
+        if (alive && !alive()) return;
+        let found = (owned.projects || []).map(asProject).find((row) => row.id === projectId) || null;
+        let rows = (stored.properties || []).map(asListing).filter((row) => row.projectId === projectId);
+        let ids = {};
+        rows.forEach((row) => {
+          ids[row.id] = true;
+        });
+        let campaigns = (offers.offers || []).filter(
+          (row) => ids[row.property_id] || (found && row.project_name === found.name),
+        );
+        setProject(found);
+        setListings(rows);
+        setGroups(campaigns);
+        setPhase(found ? 'ready' : 'missing');
+      })
+      .catch(() => {
+        if (alive && !alive()) return;
+        setProject(null);
+        setListings([]);
+        setGroups([]);
+        setPhase('missing');
+      });
+  };
+  useEffect(() => {
+    let live = true;
+    load(() => live);
+    return () => {
+      live = false;
+    };
+  }, [projectId]);
+  if (phase === 'loading')
+    return (
+      <div className="page">
+        <PageHead go={e} title="Project" />
+      </div>
+    );
+  if (phase !== 'ready' || !project)
     return (
       <EmptyState
         title="Project not found"
         action={<Button onClick={() => e('b-projects')}>Back</Button>}
       />
     );
-  let m = n.properties.filter((c) => c.projectId === a.id),
-    h = n.groups.filter((c) => c.projectId === a.id);
+  let a = project,
+    m = listings,
+    h = groups;
   return (
     <div className="page">
       <PageHead
@@ -1412,19 +1491,22 @@ export function BuilderProjectPage({ go: e, params }) {
         actions={
           <>
             <Badge>{a.status}</Badge>
-            {!a.fromStore && (
-              <Button icon="plus" onClick={() => l(true)}>
-                Add property
-              </Button>
-            )}
+            <Button icon="plus" onClick={() => l(true)}>
+              Add property
+            </Button>
           </>
         }
       />
       <div className="grid4 stats">
         <StatCard label="Total units" value={a.totalUnits} icon="layers" />
         <StatCard label="Available" value={a.availableUnits} icon="key" tone="emerald" />
-        <StatCard label="Listings" value={m.length} icon="building" tone="navy" />
-        <StatCard label="Group campaigns" value={h.length} icon="users" tone="gold" />
+        <StatCard label="Listings" value={a.listings != null ? a.listings : m.length} icon="building" tone="navy" />
+        <StatCard
+          label="Group campaigns"
+          value={a.groupCount != null ? a.groupCount : h.length}
+          icon="users"
+          tone="gold"
+        />
       </div>
       <Tabs
         tabs={[
@@ -1446,49 +1528,77 @@ export function BuilderProjectPage({ go: e, params }) {
       />
       <div className="mt16">
         {i === 'inventory' && (
-          <Card pad={false}>
-            {m.length ? (
-              <div className="inv-list">
-                {m.map((c) => (
-                  <div className="inv-row" key={c.id}>
-                    <PropertyImage p={c} className="tbl-img inv-photo" />
-                    <div className="inv-main">
-                      <b>{c.title}</b>
-                      <div className="xs muted">
-                        {c.category}
-                        {' \xB7 '}
-                        {c.config}
+          <>
+            <Card pad={false}>
+              {m.length ? (
+                <div className="inv-list">
+                  {m.map((c) => (
+                    <div className="inv-row" key={c.id}>
+                      <PropertyImage p={c} className="tbl-img inv-photo" />
+                      <div className="inv-main">
+                        <b>{c.title}</b>
+                        <div className="xs muted">
+                          {c.category}
+                          {' \xB7 '}
+                          {c.config}
+                        </div>
+                        <div className="inv-meta">
+                          <span>{(+c.area || 0).toLocaleString('en-IN')} sq ft</span>
+                          <span>{c.inventory} units</span>
+                        </div>
                       </div>
-                      <div className="inv-meta">
-                        <span>{c.area.toLocaleString('en-IN')} sq ft</span>
-                        <span>{c.inventory} units</span>
-                        <span>{c.views.toLocaleString('en-IN')} views</span>
+                      <div className="inv-side">
+                        <span className="inv-price">{formatPrice(c.price)}</span>
+                        <Badge>{c.listingStatus}</Badge>
                       </div>
+                      <Button
+                        v="ghost"
+                        size="sm"
+                        onClick={() =>
+                          e('b-pricing', {
+                            id: c.id,
+                          })
+                        }
+                      >
+                        Pricing
+                      </Button>
                     </div>
-                    <div className="inv-side">
-                      <span className="inv-price">{formatPrice(c.price)}</span>
-                      <Badge>{c.listingStatus}</Badge>
-                    </div>
-                    <Button
-                      v="ghost"
-                      size="sm"
-                      onClick={() =>
-                        e('b-pricing', {
-                          id: c.id,
-                        })
-                      }
-                    >
-                      Pricing
-                    </Button>
+                  ))}
+                </div>
+              ) : (
+                <EmptyState title="No properties in this project yet" />
+              )}
+            </Card>
+            <div className="mt16">
+              <Card>
+                <b>Group campaigns</b>
+                {h.length ? (
+                  <div className="stack12 mt12">
+                    {h.map((g) => (
+                      <div className="row between gap8" key={g.id}>
+                        <div>
+                          <b className="small">{g.name}</b>
+                          <div className="xs muted">
+                            {g.property_title}
+                            {' \xB7 '}
+                            {g.interested}
+                            {' interested \xB7 '}
+                            {g.verified}
+                            {' verified'}
+                          </div>
+                        </div>
+                        <Badge>{g.status}</Badge>
+                      </div>
+                    ))}
                   </div>
-                ))}
-              </div>
-            ) : (
-              <EmptyState title="No properties in this project yet" />
-            )}
-          </Card>
+                ) : (
+                  <p className="muted small mt8">No group campaigns on this project yet.</p>
+                )}
+              </Card>
+            </div>
+          </>
         )}
-        {i === 'media' && <MediaGrid pj={a} />}
+        {i === 'media' && <MediaGrid projectId={a.id} />}
         {i === 'details' && (
           <Card>
             <div className="spec-grid">
@@ -1498,7 +1608,7 @@ export function BuilderProjectPage({ go: e, params }) {
                 ['Possession', a.possession],
                 ['Construction', a.construction],
                 ['Category', a.category],
-                ['Amenities', a.amenities.join(', ')],
+                ['Amenities', (a.amenities || []).join(', ')],
               ].map(([c, w]) => (
                 <div key={c}>
                   <span className="xs muted">{c}</span>
@@ -1510,25 +1620,34 @@ export function BuilderProjectPage({ go: e, params }) {
           </Card>
         )}
       </div>
-      <AddPropertyModal open={o} onClose={() => l(false)} projectId={a.id} />
+      <AddPropertyModal
+        open={o}
+        onClose={() => l(false)}
+        projectId={a.id}
+        projects={[{ id: a.id, name: a.name }]}
+        live={true}
+        onSave={async (form, key) => {
+          try {
+            await createBuilderProperty({
+              project_id: form.projectId,
+              title: form.title,
+              category: form.category,
+              config: form.config,
+              price: +form.price,
+              area: +form.area || 0,
+              inventory: +form.inventory || 1,
+              idempotency_key: key,
+            });
+            await load();
+          } catch (err) {
+            toast((err && err.message) || 'Could not add the listing', 'err');
+            throw err;
+          }
+        }}
+      />
     </div>
   );
 }
-const asListing = (row) => ({
-  id: row.id,
-  title: row.title,
-  category: row.category,
-  config: row.config,
-  price: row.price,
-  area: row.area,
-  inventory: row.inventory,
-  listingStatus: row.listing_status,
-  seed: row.art_seed,
-  kind: row.kind,
-  projectId: row.project_id,
-  projectName: row.project_name,
-  fromStore: true,
-});
 export function BuilderInventoryPage({ go: e }) {
   let { sel, toast } = useApp(),
     { me, props, projects } = useBuilderData(),
@@ -1669,7 +1788,7 @@ export function BuilderInventoryPage({ go: e }) {
             inventory: +form.inventory || 1,
             listingStatus: 'Pending approval',
             seed: 1,
-            kind: categoryKind(form.category),
+            kind: form.kind || 'apartment',
             projectId: form.projectId,
             projectName: (choices.find((row) => row.id === form.projectId) || {}).name || '',
             fromStore: true,
@@ -1700,15 +1819,16 @@ export function BuilderInventoryPage({ go: e }) {
 }
 function AddPropertyModal({ open: e, onClose: t, projectId, projects: given, live, onSave }) {
   let { a } = useApp(),
-    { projects: sample } = useBuilderData(),
-    projects = given || sample,
+    { projects: owned } = useBuilderData(),
+    projects = given || owned,
     [busy, setBusy] = useState(false),
     [saveKey, setSaveKey] = useState(''),
+    [catalog, setCatalog] = useState({ categories: [] }),
     i = () => {
       var f;
       return {
         projectId: projectId || ((f = projects[0]) == null ? void 0 : f.id),
-        category: 'Apartment',
+        category: '',
         title: '',
         config: '',
         price: '',
@@ -1751,7 +1871,22 @@ function AddPropertyModal({ open: e, onClose: t, projectId, projects: given, liv
         : `list${Date.now()}`,
     );
   }, [e]);
-  let h = categoryGroup(s.category),
+  useEffect(() => {
+    if (!e) return undefined;
+    let current = true;
+    getCatalog()
+      .then((data) => {
+        if (current) setCatalog(data);
+      })
+      .catch(() => {
+        if (current) setCatalog({ categories: [] });
+      });
+    return () => {
+      current = false;
+    };
+  }, [e]);
+  let chosen = (catalog.categories || []).find((item) => item.name === s.category),
+    h = (chosen && chosen.group_name) || 'Residential',
     c = ['Residential plot', 'Agricultural land', 'Farm land', 'Commercial plot'].includes(
       s.category,
     ),
@@ -1849,10 +1984,13 @@ function AddPropertyModal({ open: e, onClose: t, projectId, projects: given, liv
           label="Property category"
           value={s.category}
           onChange={p('category')}
-          options={CATEGORIES.map((f) => ({
-            value: f.id,
-            label: `${f.id} (${f.group})`,
-          }))}
+          options={[
+            { value: '', label: 'Choose a category' },
+            ...(catalog.categories || []).map((f) => ({
+              value: f.name,
+              label: `${f.name} (${f.group_name})`,
+            })),
+          ]}
         />
         <div className="span2">
           <Input
@@ -2057,128 +2195,82 @@ function AddPropertyModal({ open: e, onClose: t, projectId, projects: given, liv
     </Modal>
   );
 }
-function MediaGrid({ pj }) {
+const MEDIA_KINDS = [
+  'Property images',
+  'Project images',
+  'Videos',
+  'Floor plans',
+  'Brochures',
+  'Supporting documents',
+];
+function MediaGrid({ projectId }) {
   let { toast } = useApp(),
     [n, r] = useState('Property images'),
-    [a, i] = useState([
-      {
-        id: 1,
-        name: 'tower-a-exterior.jpg',
-        type: 'Project images',
-        st: 'Live',
-        kind: (pj == null ? void 0 : pj.kind) || 'apartment',
-        seed: 3,
-      },
-      {
-        id: 2,
-        name: 'living-room.jpg',
-        type: 'Property images',
-        st: 'Live',
-        view: 'interior',
-        seed: 4,
-      },
-      {
-        id: 3,
-        name: '3bhk-plan.png',
-        type: 'Floor plans',
-        st: 'Live',
-        view: 'plan',
-        seed: 5,
-      },
-      {
-        id: 4,
-        name: 'walkthrough.mp4',
-        type: 'Videos',
-        st: 'Processing',
-        seed: 6,
-      },
-      {
-        id: 5,
-        name: 'brochure-2026.pdf',
-        type: 'Brochures',
-        st: 'Live',
-      },
-      {
-        id: 6,
-        name: 'occupancy-noc.pdf',
-        type: 'Supporting documents',
-        st: 'In review',
-      },
-    ]),
-    s = (l) => {
-      ([...l].forEach((m, h) => {
-        let c = Date.now() + h,
-          w = m.type.startsWith('image/'),
-          C = {
-            id: c,
-            name: m.name,
-            type: n,
-            st: 'Uploading',
-            size: (m.size / 1024 / 1024).toFixed(1) + ' MB',
-          };
-        if (w) {
-          let x = new FileReader();
-          ((x.onload = () =>
-            i((p) =>
-              p.map((N) =>
-                N.id === c
-                  ? {
-                      ...N,
-                      src: x.result,
-                    }
-                  : N,
-              ),
-            )),
-            x.readAsDataURL(m));
-        }
-        (i((x) => [C, ...x]),
-          setTimeout(
-            () =>
-              i((x) =>
-                x.map((p) =>
-                  p.id === c
-                    ? {
-                        ...p,
-                        st: 'Processing',
-                      }
-                    : p,
-                ),
-              ),
-            900,
-          ),
-          setTimeout(
-            () =>
-              i((x) =>
-                x.map((p) =>
-                  p.id === c
-                    ? {
-                        ...p,
-                        st: 'Live',
-                      }
-                    : p,
-                ),
-              ),
-            2200,
-          ));
-      }),
-        toast(`${l.length} file(s) added (stored only in this browser session)`));
-    },
-    o = a.filter((l) => l.type === n);
-  if (pj && pj.fromStore) return <EmptyState title="No files stored yet" />;
+    [a, i] = useState([]),
+    [phase, setPhase] = useState('loading'),
+    [busy, setBusy] = useState(false);
+  let load = () => {
+    if (!projectId) {
+      setPhase('missing');
+      return Promise.resolve();
+    }
+    setPhase('loading');
+    return getBuilderMedia(projectId)
+      .then((data) => {
+        i(data.media || []);
+        setPhase('ready');
+      })
+      .catch(() => {
+        i([]);
+        setPhase('missing');
+      });
+  };
+  useEffect(() => {
+    let live = true;
+    setPhase('loading');
+    if (!projectId) {
+      setPhase('missing');
+      return undefined;
+    }
+    getBuilderMedia(projectId)
+      .then((data) => {
+        if (!live) return;
+        i(data.media || []);
+        setPhase('ready');
+      })
+      .catch(() => {
+        if (!live) return;
+        i([]);
+        setPhase('missing');
+      });
+    return () => {
+      live = false;
+    };
+  }, [projectId]);
+  let s = (files) => {
+    if (!projectId || busy || !files || !files.length) return;
+    setBusy(true);
+    let chain = Promise.resolve();
+    [...files].forEach((file) => {
+      chain = chain.then(() => uploadBuilderMedia(projectId, n, file));
+    });
+    chain
+      .then(() => load())
+      .catch((error) => {
+        toast((error && error.message) || 'Could not store that file', 'err');
+      })
+      .finally(() => setBusy(false));
+  };
+  if (phase === 'loading') return <EmptyState title="Loading media" />;
+  if (phase !== 'ready') return <EmptyState title="Media could not be loaded" />;
+  let o = a.filter((l) => l.kind === n);
   return (
     <Card>
       <Tabs
-        tabs={[
-          'Property images',
-          'Project images',
-          'Videos',
-          'Floor plans',
-          'Brochures',
-          'Supporting documents',
-        ].map((l) => ({
+        tabs={MEDIA_KINDS.map((l) => ({
           value: l,
           label: l,
-          count: a.filter((m) => m.type === l).length,
+          count: a.filter((m) => m.kind === l).length,
         }))}
         value={n}
         onChange={r}
@@ -2195,31 +2287,33 @@ function MediaGrid({ pj }) {
           {'Drop files here or click to upload '}
           {n.toLowerCase()}
         </b>
-        <span className="xs muted">JPG, PNG, MP4, PDF · previews generated locally</span>
-        <input type="file" multiple={true} hidden={true} onChange={(l) => s(l.target.files)} />
+        <span className="xs muted">JPG, PNG, MP4, PDF · stored with the project</span>
+        <input type="file" hidden={true} onChange={(l) => s(l.target.files)} />
       </label>
       <div className="media-grid mt16">
         {o.map((l) => (
           <div key={l.id} className="media-item">
-            {l.src ? (
-              <img src={l.src} alt={l.name} />
-            ) : l.view || l.kind ? (
-              <PropertyArt kind={l.kind || 'apartment'} view={l.view || 'ext'} seed={l.seed} />
+            {/\.(jpe?g|png|webp)$/i.test(l.file_name) ? (
+              <img src={builderMediaSrc(l.id)} alt={l.file_name} />
             ) : (
               <div className="media-file">
-                <Icon n={l.type === 'Videos' ? 'video' : 'file'} s={28} />
+                <Icon n={l.kind === 'Videos' ? 'video' : 'file'} s={28} />
               </div>
             )}
             <div className="media-meta">
-              <span className="xs ellipsis">{l.name}</span>
-              <Badge tone={l.st === 'Live' ? 'emerald' : l.st === 'Uploading' ? 'blue' : 'amber'}>
-                {l.st}
-              </Badge>
+              <span className="xs ellipsis">{l.file_name}</span>
+              <Badge tone="emerald">{l.status}</Badge>
             </div>
             <button
               className="media-del"
               aria-label="Remove file"
-              onClick={() => i((m) => m.filter((h) => h.id !== l.id))}
+              onClick={() => {
+                removeBuilderMedia(l.id)
+                  .then(() => load())
+                  .catch((error) => {
+                    toast((error && error.message) || 'Could not remove that file', 'err');
+                  });
+              }}
             >
               <Icon n="trash" s={14} />
             </button>
@@ -2231,10 +2325,28 @@ function MediaGrid({ pj }) {
   );
 }
 export function BuilderMediaPage({ go: e }) {
-  var i;
-  let { projects } = useBuilderData(),
-    [n, r] = useState((i = projects[0]) == null ? void 0 : i.id),
-    { sel } = useApp();
+  let [projects, setProjects] = useState([]),
+    [n, r] = useState(''),
+    [phase, setPhase] = useState('loading');
+  useEffect(() => {
+    let live = true;
+    getBuilderProjects()
+      .then((data) => {
+        if (!live) return;
+        let rows = data.projects || [];
+        setProjects(rows);
+        r((current) => current || (rows[0] && rows[0].id) || '');
+        setPhase('ready');
+      })
+      .catch(() => {
+        if (!live) return;
+        setProjects([]);
+        setPhase('missing');
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
   return (
     <div className="page">
       <PageHead
@@ -2259,16 +2371,16 @@ export function BuilderMediaPage({ go: e }) {
           </select>
         }
       />
-      <MediaGrid key={n} pj={sel.proj(n)} />
+      {phase === 'loading' ? (
+        <EmptyState title="Loading projects" />
+      ) : phase !== 'ready' || !n ? (
+        <EmptyState title="No stored projects yet" />
+      ) : (
+        <MediaGrid key={n} projectId={n} />
+      )}
     </div>
   );
 }
-const sampleUnits = [
-  { u: 'A-0604', adj: -15e4 },
-  { u: 'A-1203', adj: 0 },
-  { u: 'B-1502', adj: 2e5 },
-  { u: 'A-2101', adj: 45e4 },
-];
 const priceForm = (row) => {
   if (row && row.fromStore) {
     let saved = row.pricing;
@@ -2292,7 +2404,7 @@ const priceForm = (row) => {
     maint: charges.maint != null ? charges.maint : 3.5,
     other: charges.other != null ? charges.other : 5e4,
     floorRise: charges.floorRise != null ? charges.floorRise : 50,
-    units: (row && row.units) || sampleUnits.map((unit) => ({ ...unit })),
+    units: (row && row.units) || [],
   };
 };
 export function BuilderPricingPage({ go: e, params }) {
@@ -4165,7 +4277,7 @@ export function BuilderGroupsPage({ go: e, params }) {
                             Accept
                           </Button>
                         )}
-                        {g.step === 3 && (
+                        {g.step === 1 && (
                           <Button
                             size="sm"
                             v="emerald"
@@ -4196,8 +4308,7 @@ export function BuilderGroupsPage({ go: e, params }) {
                             Confirm booking
                           </Button>
                         )}
-                        {g.step === 2 && <span className="xs muted">Awaiting buyer token</span>}
-                        {g.step === 4 && <Badge>Confirmed</Badge>}
+                        {g.step === 2 && <Badge>Confirmed</Badge>}
                       </div>
                     );
                   })}
@@ -4829,26 +4940,60 @@ export function BuilderAnalyticsPage({ go: e }) {
           />
         </Card>
       </div>
-      {!api && <p className="xs muted">Sample analytics generated from prototype data.</p>}
+      {!api && <p className="xs muted">Sign in as a builder to load stored analytics.</p>}
     </div>
   );
 }
 export function BuilderProfilePage({ go }) {
-  let { a } = useApp(),
-    { me } = useBuilderData();
+  let { a, s } = useApp(),
+    { me } = useBuilderData(),
+    live = !!(s.session && s.session.fromApi && s.session.role === 'builder'),
+    [profile, setProfile] = useState(null);
+  useEffect(() => {
+    if (!live) return undefined;
+    let current = true;
+    getBuilderProfile()
+      .then((data) => {
+        if (current) setProfile(data);
+      })
+      .catch(() => {
+        if (current) setProfile({ name: '', contact: '', email: '', verification: '', logo: false });
+      });
+    return () => {
+      current = false;
+    };
+  }, [live]);
+  let name = live ? (profile && profile.name) || '' : me.name,
+    contact = live ? (profile && profile.contact) || '' : me.contact,
+    email = live ? (profile && profile.email) || '' : me.email,
+    verification = live ? (profile && profile.verification) || '' : me.verification;
+  if (live && !profile)
+    return (
+      <div className="page">
+        <Card>
+          <div className="profile-head">
+            <Avatar name="" size={64} />
+          </div>
+        </Card>
+      </div>
+    );
   return (
     <div className="page">
       <Card>
         <div className="profile-head">
-          <Avatar name={me.name} size={64} tone={me.logoTone} />
+          {live && profile && profile.logo ? (
+            <img src={builderLogoSrc} alt="Company logo" className="logo-prev" />
+          ) : (
+            <Avatar name={name} size={64} tone={me.logoTone} />
+          )}
           <div>
-            <h3>{me.name}</h3>
+            <h3>{name}</h3>
             <div className="small muted">
-              {me.contact}
+              {contact}
               {' \xB7 '}
-              {me.email}
+              {email}
             </div>
-            <Badge>{me.verification === 'Approved' ? 'Verified' : me.verification}</Badge>
+            <Badge>{verification === 'Approved' ? 'Verified' : verification}</Badge>
           </div>
         </div>
       </Card>
@@ -4862,6 +5007,7 @@ export function BuilderProfilePage({ go }) {
           ['cal', 'Site visits', 'b-visits'],
           ['chart', 'Analytics', 'b-analytics'],
           ['bell', 'Notifications', 'notifications'],
+          ['chat', 'Contact support', 'contact'],
         ].map(([r, a, i]) => (
           <button key={i} onClick={() => go(i)}>
             <Icon n={r} s={18} />

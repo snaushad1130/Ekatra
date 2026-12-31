@@ -14,6 +14,18 @@ BEGIN
     pr.possession,
     pr.status,
     pr.rera,
+    pr.address,
+    pr.total_units,
+    pr.available_units,
+    (
+      SELECT m.id
+      FROM project_media AS m
+      WHERE m.project_id = pr.id
+        AND m.status = 'Live'
+        AND m.kind IN ('Project images', 'Property images')
+      ORDER BY m.id DESC
+      LIMIT 1
+    ) AS cover_media_id,
     b.seed_key AS builder_seed,
     b.name AS builder_name,
     b.since_year,

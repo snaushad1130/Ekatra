@@ -12,6 +12,8 @@ from app.modules.catalog.admin_categories import (
     set_category_enabled,
 )
 from app.modules.catalog.admin_listings import decide_listing, load_admin_listings
+from app.modules.catalog.admin_audit import load_admin_audit
+from app.modules.catalog.admin_settings import load_admin_settings, save_admin_settings
 from app.modules.catalog.admin_overview import load_admin_overview, load_admin_reports
 from app.modules.catalog.admin_projects import decide_project, load_admin_projects
 from app.modules.catalog.admin_verification import (
@@ -24,15 +26,24 @@ from app.modules.catalog.schemas import (
     CategoryEnabledIn,
     CategoryIn,
     ListingDecisionIn,
+    PlatformSettingsIn,
     ProjectDecisionIn,
     VerificationDecisionIn,
 )
-from app.modules.commerce.service import load_admin_bookings, load_admin_transactions
+from app.modules.commerce.service import load_admin_bookings
+from app.modules.trust.schemas import ComplaintStatusIn
+from app.modules.trust.service import load_admin_complaints, set_complaint_status
 from app.modules.groups.schemas import GroupDecisionIn
 from app.modules.groups.service import decide_admin_group, load_admin_groups
 from app.modules.identity.admin_buyers import load_admin_buyers, set_buyer_status
 from app.modules.identity.models import User
 from app.modules.identity.schemas import BuyerStatusIn
+from app.modules.notifications.schemas import NotificationReadIn
+from app.modules.notifications.service import (
+    list_notification_templates,
+    load_admin_notifications,
+    mark_admin_notifications,
+)
 
 _MEDIA = {
     ".jpg": "image/jpeg",
@@ -43,6 +54,50 @@ _MEDIA = {
 }
 
 router = APIRouter(prefix="/admin", tags=["admin"])
+
+
+@router.get("/notification-templates")
+def read_notification_templates(user: User = Depends(require_admin), db: Session = Depends(get_db)) -> dict:
+    return list_notification_templates(db)
+
+
+@router.get("/notifications")
+def read_admin_notifications(user: User = Depends(require_admin), db: Session = Depends(get_db)) -> dict:
+    return load_admin_notifications(db, user)
+
+
+@router.post("/notifications/read")
+def read_admin_notification_keys(
+    data: NotificationReadIn,
+    user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> dict:
+    try:
+        return mark_admin_notifications(db, user, data.keys)
+    except AuthError as error:
+        fail(error)
+
+
+@router.get("/audit")
+def read_audit(q: str = "", user: User = Depends(require_admin), db: Session = Depends(get_db)) -> dict:
+    return load_admin_audit(db, q)
+
+
+@router.get("/settings")
+def read_settings(user: User = Depends(require_admin), db: Session = Depends(get_db)) -> dict:
+    return load_admin_settings(db)
+
+
+@router.patch("/settings")
+def update_settings(
+    data: PlatformSettingsIn,
+    user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> dict:
+    try:
+        return save_admin_settings(db, data, user)
+    except AuthError as error:
+        fail(error)
 
 
 @router.get("/overview")
@@ -68,7 +123,7 @@ def reject_builder(
     db: Session = Depends(get_db),
 ) -> dict:
     try:
-        return reject_approved_builder(db, seed_key, data.reason)
+        return reject_approved_builder(db, seed_key, data.reason, user)
     except AuthError as error:
         fail(error)
 
@@ -88,7 +143,7 @@ def update_buyer_account(
     if not user_id.isdigit():
         fail(AuthError(404, "not_found", "That buyer was not found."))
     try:
-        return set_buyer_status(db, int(user_id), data.status)
+        return set_buyer_status(db, int(user_id), data.status, user)
     except AuthError as error:
         fail(error)
 
@@ -118,7 +173,7 @@ def update_group(
     db: Session = Depends(get_db),
 ) -> dict:
     try:
-        return decide_admin_group(db, seed_key, data.action, q, status, view == "monitor")
+        return decide_admin_group(db, seed_key, data.action, q, status, view == "monitor", user)
     except AuthError as error:
         fail(error)
 
@@ -128,9 +183,22 @@ def read_bookings(user: User = Depends(require_admin), db: Session = Depends(get
     return load_admin_bookings(db)
 
 
-@router.get("/transactions")
-def read_transactions(user: User = Depends(require_admin), db: Session = Depends(get_db)) -> dict:
-    return load_admin_transactions(db)
+@router.get("/complaints")
+def read_complaints(user: User = Depends(require_admin), db: Session = Depends(get_db)) -> dict:
+    return load_admin_complaints(db)
+
+
+@router.patch("/complaints/{seed_key}")
+def update_complaint(
+    seed_key: str,
+    data: ComplaintStatusIn,
+    user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> dict:
+    try:
+        return set_complaint_status(db, seed_key, data.status, user)
+    except AuthError as error:
+        fail(error)
 
 
 @router.get("/categories")
@@ -145,7 +213,7 @@ def create_category(
     db: Session = Depends(get_db),
 ) -> dict:
     try:
-        return add_category(db, data.name, data.group)
+        return add_category(db, data.name, data.group, user)
     except AuthError as error:
         fail(error)
 
@@ -160,7 +228,7 @@ def update_category(
     if not category_id.isdigit():
         fail(AuthError(404, "not_found", "That category was not found."))
     try:
-        return set_category_enabled(db, int(category_id), data.enabled)
+        return set_category_enabled(db, int(category_id), data.enabled, user)
     except AuthError as error:
         fail(error)
 
@@ -178,7 +246,7 @@ def update_project(
     db: Session = Depends(get_db),
 ) -> dict:
     try:
-        return decide_project(db, seed_key, data.status)
+        return decide_project(db, seed_key, data.status, user)
     except AuthError as error:
         fail(error)
 
@@ -196,7 +264,7 @@ def update_listing(
     db: Session = Depends(get_db),
 ) -> dict:
     try:
-        return decide_listing(db, seed_key, data.status)
+        return decide_listing(db, seed_key, data.status, user)
     except AuthError as error:
         fail(error)
 
@@ -214,7 +282,7 @@ def update_verification(
     db: Session = Depends(get_db),
 ) -> dict:
     try:
-        return decide_verification(db, seed_key, data.status, data.reason)
+        return decide_verification(db, seed_key, data.status, data.reason, user)
     except AuthError as error:
         fail(error)
 

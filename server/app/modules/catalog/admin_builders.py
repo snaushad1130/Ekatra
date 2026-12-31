@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.core.audit import record_user_audit
 from app.core.errors import AuthError
 
 LIST_LIMIT = 50
@@ -51,12 +52,12 @@ def load_admin_builders(db: Session) -> dict:
     }
 
 
-def reject_approved_builder(db: Session, seed_key: str, reason: str) -> dict:
+def reject_approved_builder(db: Session, seed_key: str, reason: str, actor=None) -> dict:
     cleaned = (reason or "").strip()
     if len(cleaned) < 3 or len(cleaned) > 240:
         raise AuthError(422, "invalid_reason", "Enter a rejection reason.")
     row = db.execute(
-        text("SELECT id, verification FROM builders WHERE seed_key = :seed_key"),
+        text("SELECT id, name, verification FROM builders WHERE seed_key = :seed_key"),
         {"seed_key": seed_key},
     ).mappings().first()
     if row is None:
@@ -78,5 +79,6 @@ def reject_approved_builder(db: Session, seed_key: str, reason: str) -> dict:
     if result.rowcount == 0:
         db.rollback()
         raise AuthError(409, "verification_changed", "This verification changed. Refresh and try again.")
+    record_user_audit(db, actor, "Rejected builder", str(row["name"] or seed_key))
     db.commit()
     return load_admin_builders(db)

@@ -156,7 +156,8 @@ def load_admin_overview(db: Session) -> dict:
             "(SELECT COUNT(*) FROM groups WHERE status = 'Draft') AS drafts, "
             "(SELECT COUNT(*) FROM builders WHERE verification IN ("
             "'Submitted', 'Under review')) AS verifications, "
-            "(SELECT COUNT(*) FROM properties WHERE listing_status = 'Pending approval') AS listings"
+            "(SELECT COUNT(*) FROM properties WHERE listing_status = 'Pending approval') AS listings, "
+            "(SELECT COUNT(*) FROM complaints WHERE status <> 'Resolved') AS complaints"
         ),
         {"this_month": this_month, "next_month": next_month, "last_month": last_month},
     ).mappings().one()
@@ -181,7 +182,7 @@ def load_admin_overview(db: Session) -> dict:
         "drafts": _int(totals["drafts"]),
         "verifications": _int(totals["verifications"]),
         "listings": _int(totals["listings"]),
-        "complaints": 0,
+        "complaints": _int(totals["complaints"]),
         "booking_value": 0,
         "weeks": [
             {

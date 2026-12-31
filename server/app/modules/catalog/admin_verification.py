@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.core.audit import record_user_audit
 from app.core.errors import AuthError
 from app.modules.catalog.logos import DOC_KINDS, document_file
 
@@ -97,14 +98,14 @@ def load_admin_verifications(db: Session) -> dict:
     return {"queue": _companies(db, QUEUE), "decided": _companies(db, DECIDED)}
 
 
-def decide_verification(db: Session, seed_key: str, status: str, reason: str = "") -> dict:
+def decide_verification(db: Session, seed_key: str, status: str, reason: str = "", actor=None) -> dict:
     cleaned = (reason or "").strip()
     if status not in ("Under review", "Additional information required", "Rejected", "Approved"):
         raise AuthError(422, "invalid_status", "That decision is not available.")
     if status == "Rejected" and (len(cleaned) < 3 or len(cleaned) > 240):
         raise AuthError(422, "invalid_reason", "Enter a rejection reason.")
     row = db.execute(
-        text("SELECT id, verification FROM builders WHERE seed_key = :seed_key"),
+        text("SELECT id, name, verification FROM builders WHERE seed_key = :seed_key"),
         {"seed_key": seed_key},
     ).mappings().first()
     if row is None:
@@ -147,6 +148,7 @@ def decide_verification(db: Session, seed_key: str, status: str, reason: str = "
     if result.rowcount == 0:
         db.rollback()
         raise AuthError(409, "verification_changed", "This verification changed. Refresh and try again.")
+    record_user_audit(db, actor, "Builder verification → " + status, str(row["name"] or seed_key))
     db.commit()
     return load_admin_verifications(db)
 

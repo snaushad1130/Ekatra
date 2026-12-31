@@ -7,8 +7,10 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.audit import record_user_audit
 from app.core.db import call_procedure
 from app.core.errors import AuthError
+from app.modules.catalog.admin_settings import read_platform_settings
 from app.modules.identity.models import User
 
 LIVE_LIMIT = 12
@@ -210,58 +212,7 @@ def load_builder_analytics(db: Session, user: User, span: str) -> dict:
 PROJECT_LIST_LIMIT = 50
 CREATE_LIMIT = 5
 CREATE_WINDOW = timedelta(minutes=15)
-KINDS = {
-    "Apartment": "apartment",
-    "Flat": "flat",
-    "Villa": "villa",
-    "Independent house": "house",
-    "Residential plot": "plot",
-    "Agricultural land": "agri",
-    "Farm land": "farm",
-    "Farmhouse": "farmhouse",
-    "Commercial plot": "commercial-plot",
-    "Office space": "office",
-    "Retail shop": "retail",
-    "Commercial building": "building",
-    "Industrial property": "warehouse",
-    "Warehouse": "warehouse",
-}
-LOCALITIES = {
-    "Hyderabad": [
-        "Gachibowli",
-        "Kokapet",
-        "Narsingi",
-        "Tellapur",
-        "Kondapur",
-        "Miyapur",
-        "Hitech City",
-        "Financial District",
-        "Chevella",
-    ],
-    "Bengaluru": ["Whitefield", "Sarjapur Road", "Hebbal"],
-    "Chennai": ["OMR", "Sriperumbudur"],
-    "Pune": ["Kharadi", "Hinjewadi"],
-    "Mumbai": ["Thane West", "Powai"],
-    "Vijayawada": ["Gollapudi", "Benz Circle"],
-    "Visakhapatnam": ["Rushikonda", "Madhurawada"],
-}
 CONSTRUCTION = {"Pre-launch", "Under construction", "Ready to move"}
-AMENITIES = {
-    "Swimming pool",
-    "Clubhouse",
-    "Gym",
-    "Children's play area",
-    "Power backup",
-    "24x7 security",
-    "EV charging",
-    "Jogging track",
-    "Landscaped gardens",
-    "Indoor games",
-    "Co-working lounge",
-    "Rainwater harvesting",
-    "Gated community",
-    "Visitor parking",
-}
 
 
 def _amenities(value):
@@ -287,6 +238,7 @@ def _project_row(row: dict) -> dict:
         "total_units": _int(row["total_units"]),
         "available_units": _int(row["available_units"]),
         "art_seed": _int(row["art_seed"]),
+        "cover_media_id": str(row["cover_media_id"]) if row.get("cover_media_id") else "",
         "amenities": _amenities(row["amenities"]),
         "listings": _int(row["listing_count"]),
         "groups": _int(row["group_count"]),
@@ -331,16 +283,43 @@ def _charge_create(db: Session, user_id: int, ip: str) -> None:
     db.commit()
 
 
-def _require_project(data) -> dict:
+def _known_city(db: Session, city: str) -> bool:
+    found = db.execute(
+        text("SELECT name FROM cities WHERE name = :city LIMIT 1"),
+        {"city": city},
+    ).first()
+    return found is not None
+
+
+def _known_category(db: Session, name: str) -> dict:
+    row = db.execute(
+        text(
+            "SELECT name, kind FROM categories "
+            "WHERE name = :name AND enabled = 1 LIMIT 1"
+        ),
+        {"name": (name or "").strip()},
+    ).mappings().first()
+    if row is None:
+        raise AuthError(422, "unknown_category", "Choose a category from the list.")
+    return {"name": str(row["name"]), "kind": str(row["kind"] or "apartment")}
+
+
+def _stored_amenities(db: Session) -> set[str]:
+    rows = call_procedure(db, "list_catalog_amenities", {"row_limit": 50})
+    return {str(row["amenity"]) for row in rows if row.get("amenity")}
+
+
+def _require_project(db: Session, data) -> dict:
     name = data.name.strip()
     if len(name) < 3 or len(name) > 160:
         raise AuthError(422, "invalid_name", "Enter a project name.")
-    if data.category not in KINDS:
-        raise AuthError(422, "unknown_category", "Choose a category from the list.")
+    category = _known_category(db, data.category)
     city = data.city.strip()
     locality = data.locality.strip()
-    if city not in LOCALITIES or locality not in LOCALITIES[city]:
-        raise AuthError(422, "unknown_place", "Choose a city and locality from the list.")
+    if not _known_city(db, city):
+        raise AuthError(422, "unknown_place", "Choose a city from the list.")
+    if len(locality) < 2 or len(locality) > 80:
+        raise AuthError(422, "unknown_place", "Enter a locality.")
     if data.construction not in CONSTRUCTION:
         raise AuthError(422, "unknown_construction", "Choose a construction status from the list.")
     address = data.address.strip()
@@ -351,12 +330,15 @@ def _require_project(data) -> dict:
     if data.total_units < 1 or data.total_units > 10000:
         raise AuthError(422, "invalid_units", "Enter a total between 1 and 10000.")
     amenities = list(dict.fromkeys(data.amenities))
-    if any(item not in AMENITIES for item in amenities):
+    allowed = _stored_amenities(db)
+    if allowed and any(item not in allowed for item in amenities):
+        raise AuthError(422, "unknown_amenity", "Choose amenities from the list.")
+    if not allowed and any(len(item.strip()) < 2 or len(item.strip()) > 40 for item in amenities):
         raise AuthError(422, "unknown_amenity", "Choose amenities from the list.")
     return {
         "name": name,
-        "category": data.category,
-        "kind": KINDS[data.category],
+        "category": category["name"],
+        "kind": category["kind"],
         "city": city,
         "locality": locality,
         "construction": data.construction,
@@ -393,7 +375,7 @@ def create_builder_project(db: Session, user: User, data, ip: str) -> dict:
             else "Submit your verification documents before creating a project.",
         )
     _charge_create(db, user.id, ip)
-    fields = _require_project(data)
+    fields = _require_project(db, data)
     builder_id = ensure_builder(db, user)
     held = db.execute(
         text(
@@ -429,6 +411,7 @@ def create_builder_project(db: Session, user: User, data, ip: str) -> dict:
                 "idempotency_key": data.idempotency_key,
             },
         )
+        record_user_audit(db, user, "Created project", fields["name"])
         db.commit()
     except IntegrityError:
         db.rollback()
@@ -464,6 +447,7 @@ def _listing_row(row: dict) -> dict:
         "inventory": _int(row["inventory"]),
         "listing_status": str(row["listing_status"]),
         "art_seed": _int(row["art_seed"]),
+        "cover_media_id": str(row["cover_media_id"]) if row.get("cover_media_id") else "",
         "project_id": str(row["project_seed"]),
         "project_name": str(row["project_name"]),
         "kind": str(row["kind"] or "apartment"),
@@ -518,8 +502,7 @@ def create_builder_property(db: Session, user: User, data, ip: str) -> dict:
     title = data.title.strip()
     if len(title) < 3 or len(title) > 160:
         raise AuthError(422, "invalid_title", "Enter a listing title.")
-    if data.category not in KINDS:
-        raise AuthError(422, "unknown_category", "Choose a category from the list.")
+    _known_category(db, data.category)
     config = data.config.strip()
     if not config or len(config) > 40:
         raise AuthError(422, "invalid_config", "Enter the listing config.")
@@ -550,6 +533,10 @@ def create_builder_property(db: Session, user: User, data, ip: str) -> dict:
         "Ready to move" if str(project["construction"]) == "Ready to move" else "Under construction"
     )
     plot_area = data.area if data.category in LAND else 0
+    stored = read_platform_settings(db)
+    listing_status = "Pending approval"
+    if stored is not None and not bool(int(stored["moderation"] or 0)):
+        listing_status = "Published"
     seed_key = "l" + secrets.token_hex(4)
     try:
         db.execute(
@@ -561,7 +548,7 @@ def create_builder_property(db: Session, user: User, data, ip: str) -> dict:
                 ") VALUES ("
                 ":seed_key, :project_id, :builder_id, :title, :category, :config, :city, "
                 ":locality, :price, :area, :plot_area, 0, 0, :status, :possession, "
-                "'Pending approval', :art_seed, 0, :inventory, :idempotency_key"
+                ":listing_status, :art_seed, 0, :inventory, :idempotency_key"
                 ")"
             ),
             {
@@ -578,11 +565,13 @@ def create_builder_property(db: Session, user: User, data, ip: str) -> dict:
                 "plot_area": plot_area,
                 "status": place_status,
                 "possession": str(project["possession"]),
+                "listing_status": listing_status,
                 "art_seed": secrets.randbelow(13),
                 "inventory": data.inventory,
                 "idempotency_key": data.idempotency_key,
             },
         )
+        record_user_audit(db, user, "Added listing", title)
         db.commit()
     except IntegrityError:
         db.rollback()
@@ -682,6 +671,7 @@ def save_builder_pricing(db: Session, user: User, seed_key: str, data, ip: str) 
     if result.rowcount == 0:
         db.rollback()
         raise AuthError(404, "not_found", "That listing was not found.")
+    record_user_audit(db, user, "Updated pricing", seed_key)
     db.commit()
     return {"id": seed_key, "price": data.price, "pricing": stored}
 
@@ -798,7 +788,7 @@ def _parse_date(value: str, label: str):
         raise AuthError(422, "invalid_date", f"Choose a valid {label}.")
 
 
-def _offer_fields(data, regular: int) -> dict:
+def _offer_fields(db: Session, data, regular: int) -> dict:
     name = data.name.strip()
     if len(name) < 4 or len(name) > 160:
         raise AuthError(422, "invalid_name", "Give the offer a name.")
@@ -806,6 +796,12 @@ def _offer_fields(data, regular: int) -> dict:
         raise AuthError(422, "unknown_eligible", "Choose who the offer applies to.")
     if not data.tiers:
         raise AuthError(422, "invalid_tiers", "Add at least one tier.")
+    stored_settings = read_platform_settings(db)
+    min_tier_gap = 1
+    max_group_days = 0
+    if stored_settings is not None:
+        min_tier_gap = max(1, int(stored_settings["min_tier_gap"] or 1))
+        max_group_days = int(stored_settings["max_group_days"] or 0)
     previous_n = 0
     previous_price = regular
     stored = []
@@ -814,6 +810,12 @@ def _offer_fields(data, regular: int) -> dict:
             raise AuthError(422, "invalid_tier", f"Tier {index} must be cheaper than the price above it.")
         if tier.n <= previous_n:
             raise AuthError(422, "invalid_tier", f"Tier {index} must need more buyers than the tier above it.")
+        if index > 1 and tier.n - previous_n < min_tier_gap:
+            raise AuthError(
+                422,
+                "invalid_tier",
+                f"Tier {index} must be at least {min_tier_gap} buyers above the tier above it.",
+            )
         if tier.n > data.max_buyers:
             raise AuthError(422, "invalid_tier", "The highest tier exceeds the maximum buyers.")
         previous_n = tier.n
@@ -831,6 +833,12 @@ def _offer_fields(data, regular: int) -> dict:
     closing = _parse_date(data.closing, "closing date")
     if start > expiry or closing > expiry:
         raise AuthError(422, "invalid_date", "The closing date must be on or before the offer end date.")
+    if max_group_days and (closing - start).days > max_group_days:
+        raise AuthError(
+            422,
+            "invalid_date",
+            f"The closing date must be within {max_group_days} days of the start date.",
+        )
     return {
         "name": name,
         "eligible": data.eligible,
@@ -890,7 +898,7 @@ def create_builder_offer(db: Session, user: User, data, ip: str) -> dict:
     listing = _listing_for_offer(db, builder_id, data.property_id)
     if listing is None:
         raise AuthError(422, "unknown_property", "Choose one of your listings.")
-    fields = _offer_fields(data, _int(listing["price"]))
+    fields = _offer_fields(db, data, _int(listing["price"]))
     status = _require_publish(data.publish, str(listing["listing_status"]))
     seed_key = "o" + secrets.token_hex(4)
     try:
@@ -933,6 +941,7 @@ def create_builder_offer(db: Session, user: User, data, ip: str) -> dict:
                 {"seed_key": seed_key},
             ).scalar()
             _link_published_listing(db, int(listing["id"]), int(group_id))
+        record_user_audit(db, user, "Created group offer", fields["name"])
         db.commit()
     except IntegrityError:
         db.rollback()
@@ -961,7 +970,7 @@ def update_builder_offer(db: Session, user: User, seed_key: str, data, ip: str) 
     ).mappings().first()
     if current is None:
         raise AuthError(404, "not_found", "That offer was not found.")
-    fields = _offer_fields(data, _int(current["price"]))
+    fields = _offer_fields(db, data, _int(current["price"]))
     status = _require_publish(data.publish, str(current["listing_status"]))
     if not data.publish:
         existing = db.execute(
@@ -999,6 +1008,7 @@ def update_builder_offer(db: Session, user: User, seed_key: str, data, ip: str) 
         raise AuthError(404, "not_found", "That offer was not found.")
     if data.publish and status == "Open":
         _link_published_listing(db, int(current["property_id"]), int(current["group_id"]))
+    record_user_audit(db, user, "Updated group offer", fields["name"])
     db.commit()
     return {"offers": list_offers(db, builder_id), "id": seed_key}
 
@@ -1078,6 +1088,7 @@ def set_builder_group_status(db: Session, user: User, seed_key: str, status: str
     if result.rowcount == 0:
         db.rollback()
         raise AuthError(409, "group_changed", "That group changed. Open it again.")
+    record_user_audit(db, user, "Group status → " + status, seed_key)
     db.commit()
     return {"offers": list_offers(db, builder_id), "id": seed_key}
 
@@ -1106,6 +1117,7 @@ def set_builder_group_tier(
     if result.rowcount == 0:
         db.rollback()
         raise AuthError(404, "not_found", "That group was not found.")
+    record_user_audit(db, user, "Updated group tier", seed_key)
     db.commit()
     return {"offers": list_offers(db, builder_id), "id": seed_key}
 
@@ -1242,6 +1254,7 @@ def update_builder_enquiry(
     if result.rowcount == 0:
         db.rollback()
         raise AuthError(404, "not_found", "That enquiry was not found.")
+    record_user_audit(db, user, "Updated enquiry", seed_key)
     db.commit()
     return {"enquiries": list_enquiries(db, builder_id), "id": seed_key}
 
@@ -1382,12 +1395,13 @@ def update_builder_visit(db: Session, user: User, visit_key: str, status: str, i
     if result.rowcount == 0:
         db.rollback()
         raise AuthError(404, "not_found", "That visit was not found.")
+    record_user_audit(db, user, "Updated site visit", str(visit_id) + " → " + status)
     db.commit()
     return {"visits": list_portal_visits(db, builder_id), "id": str(visit_id)}
 
 
 NOTE_LIMIT = 50
-_NOTE_KEY = re.compile(r"^(enquiry|visit|project|listing|verification):[1-9][0-9]{0,17}$")
+_NOTE_KEY = re.compile(r"^(enquiry|visit|project|listing|verification|join):[1-9][0-9]{0,17}$")
 
 
 def _note_time(value) -> str:

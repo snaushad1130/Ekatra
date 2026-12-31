@@ -4,6 +4,11 @@ import { ApiError } from './identity';
 export type AccountVisit = {
   id: string;
   propertyId: string;
+  propertyTitle: string;
+  projectName: string;
+  locality: string;
+  city: string;
+  builderName: string;
   date: string;
   slot: string;
   status: string;
@@ -13,6 +18,11 @@ export type AccountVisit = {
 type VisitRow = {
   id: string;
   property_id: string;
+  property_title?: string;
+  project_name?: string;
+  locality?: string;
+  city?: string;
+  builder_name?: string;
   date: string;
   slot: string;
   status: string;
@@ -22,6 +32,11 @@ type VisitRow = {
 const mapVisit = (row: VisitRow): AccountVisit => ({
   id: String(row.id),
   propertyId: row.property_id,
+  propertyTitle: row.property_title || '',
+  projectName: row.project_name || '',
+  locality: row.locality || '',
+  city: row.city || '',
+  builderName: row.builder_name || '',
   date: row.date,
   slot: row.slot,
   status: row.status,

@@ -23,6 +23,15 @@ BEGIN
     p.total_units,
     p.available_units,
     p.art_seed,
+    (
+      SELECT m.id
+      FROM project_media AS m
+      WHERE m.project_id = p.id
+        AND m.status = 'Live'
+        AND m.kind IN ('Project images', 'Property images')
+      ORDER BY m.id DESC
+      LIMIT 1
+    ) AS cover_media_id,
     p.amenities,
     (SELECT COUNT(*) FROM properties WHERE project_id = p.id) AS listing_count,
     (SELECT COUNT(*) FROM groups WHERE project_id = p.id) AS group_count

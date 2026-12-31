@@ -83,6 +83,7 @@ export type BuilderProject = {
   total_units: number;
   available_units: number;
   art_seed: number;
+  cover_media_id?: string;
   amenities: string[];
   listings: number;
   groups: number;
@@ -129,6 +130,7 @@ export type BuilderListing = {
   inventory: number;
   listing_status: string;
   art_seed: number;
+  cover_media_id?: string;
   project_id: string;
   project_name: string;
   kind: string;
@@ -184,6 +186,34 @@ export type BuilderOffer = {
 };
 
 export const getBuilderOffers = () => readJson<{ offers: BuilderOffer[] }>('/builder/offers');
+
+export type BuilderMedia = {
+  id: string;
+  kind: string;
+  file_name: string;
+  status: string;
+  created_at: string;
+};
+
+export const builderMediaSrc = (id: string) => `${apiBaseUrl}/builder/media/${encodeURIComponent(id)}`;
+
+export const getBuilderMedia = (projectId: string, offset = 0) =>
+  readJson<{ total: number; media: BuilderMedia[] }>(
+    `/builder/projects/${encodeURIComponent(projectId)}/media?offset=${offset}`,
+  );
+
+export const uploadBuilderMedia = (projectId: string, kind: string, file: File) => {
+  const body = new FormData();
+  body.append('kind', kind);
+  body.append('file', file);
+  return sendFile<{ total: number; media: BuilderMedia[] }>(
+    `/builder/projects/${encodeURIComponent(projectId)}/media`,
+    body,
+  );
+};
+
+export const removeBuilderMedia = (id: string) =>
+  sendJson<{ total: number; media: BuilderMedia[] }>(`/builder/media/${encodeURIComponent(id)}`, {}, 'PATCH');
 
 export type BuilderBooking = {
   id: string;

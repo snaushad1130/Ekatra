@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Admin console pages.
 import { useEffect, useRef, useState } from 'react';
-import { addAdminCategory, getAdminBookings, getAdminBuilders, getAdminBuyers, getAdminCategories, getAdminGroups, getAdminListings, getAdminOverview, getAdminProjects, getAdminReports, getAdminTransactions, getAdminVerifications, openAdminDocument, rejectAdminBuilder, setAdminBuyerStatus, setAdminCategoryEnabled, updateAdminGroup, updateAdminListing, updateAdminProject, updateAdminVerification } from '../api/admin';
+import { addAdminCategory, getAdminAudit, getAdminBookings, getAdminBuilders, getAdminBuyers, getAdminCategories, getAdminComplaints, getAdminGroups, getAdminListings, getAdminNotificationTemplates, getAdminOverview, getAdminProjects, getAdminReports, getAdminSettings, getAdminVerifications, openAdminDocument, rejectAdminBuilder, saveAdminSettings, setAdminBuyerStatus, setAdminCategoryEnabled, updateAdminComplaint, updateAdminGroup, updateAdminListing, updateAdminProject, updateAdminVerification } from '../api/admin';
 import { BOOKING_STEPS } from '../api/bookings';
 import { isGroupLive, maxSaving, maxTierTarget, tierDiscount, useApp } from '../state/AppState';
 import {
@@ -18,9 +18,9 @@ import {
   LineChart,
   Modal,
   Notice,
+  Input,
   PageHead,
   ProgressBar,
-  PropertyArt,
   SectionHead,
   Select,
   StatCard,
@@ -138,7 +138,8 @@ const adminCrumbs = (e) => [
   },
 ];
 export function AdminOverview({ go: e }) {
-  let [board, , phase] = useAdminBoard(getAdminOverview);
+  let [board, , phase] = useAdminBoard(getAdminOverview),
+    [auditBoard] = useAdminBoard(getAdminAudit);
   if (phase === 'refused') return <AdminSignIn go={e} page="a-overview" />;
   if (phase === 'loading')
     return (
@@ -289,7 +290,25 @@ export function AdminOverview({ go: e }) {
                 </Button>
               }
             />
-            <p className="xs muted">No audit events stored yet.</p>
+            {((auditBoard && auditBoard.events) || []).length ? (
+              (auditBoard.events || []).slice(0, 5).map((row) => (
+                <div key={row.id} className="notif-mini" onClick={() => e('a-audit')}>
+                  <Icon n="list" s={16} />
+                  <div>
+                    <b className="small">{row.action}</b>
+                    <div className="xs muted">
+                      {row.actor}
+                      {' · '}
+                      {row.target}
+                      {' · '}
+                      {row.t}
+                    </div>
+                  </div>
+                </div>
+              ))
+            ) : (
+              <p className="xs muted">No audit events stored yet.</p>
+            )}
           </Card>
         </div>
       </div>
@@ -1031,7 +1050,15 @@ export function AdminProjects({ go: e }) {
                 label: 'Project',
                 render: (o) => (
                   <div className="row gap8">
-                    <PropertyArt kind={o.kind} seed={o.art_seed} className="tbl-img" />
+                    <PropertyImage
+                      p={{
+                        title: o.name,
+                        category: o.category,
+                        kind: o.kind,
+                        coverMediaId: o.cover_media_id || '',
+                      }}
+                      className="tbl-img"
+                    />
                     <div>
                       <b className="small">{o.name}</b>
                       <div className="xs muted">{o.builder}</div>
@@ -1100,7 +1127,12 @@ export function AdminProjects({ go: e }) {
 }
 const listingListKey = (status) =>
   status === 'Pending approval' ? 'pending' : status === 'Published' ? 'published' : 'rejected';
-const listingArt = (row) => ({ category: row.category, seed: row.art_seed, title: row.title });
+const listingArt = (row) => ({
+  category: row.category,
+  seed: row.art_seed,
+  title: row.title,
+  coverMediaId: row.cover_media_id || '',
+});
 const moveListing = (board, listing, status) => {
   let from = listingListKey(listing.listing_status),
     to = listingListKey(status),
@@ -1818,7 +1850,7 @@ export function AdminBookings({ go: e }) {
     <div className="page">
       <PageHead go={e} title="Booking monitoring" crumbs={adminCrumbs('Bookings')} />
       <div className="grid4 stats">
-        {['Awaiting builder', 'Token pending', 'Agreement pending', 'Confirmed'].map((r) => (
+        {['Awaiting builder', 'Agreement pending', 'Confirmed'].map((r) => (
           <StatCard
             key={r}
             label={r}
@@ -1856,7 +1888,7 @@ export function AdminBookings({ go: e }) {
               },
               {
                 label: 'Stage',
-                render: (r) => `${r.step + 1}/5 \xB7 ${BOOKING_STEPS[r.step] || ''}`,
+                render: (r) => `${r.step + 1}/3 \xB7 ${BOOKING_STEPS[r.step] || ''}`,
               },
               {
                 label: 'Status',
@@ -1872,157 +1904,114 @@ export function AdminBookings({ go: e }) {
     </div>
   );
 }
-export function AdminTransactions({ go: e }) {
-  let [board, , phase] = useAdminBoard(getAdminTransactions);
-  if (phase === 'refused') return <AdminSignIn go={e} page="a-transactions" />;
+export function AdminComplaints({ go: e }) {
+  let { toast } = useApp(),
+    [open, setOpen] = useState(null),
+    [board, setBoard, phase] = useAdminBoard(getAdminComplaints),
+    saving = useRef(false);
+  if (phase === 'refused') return <AdminSignIn go={e} page="a-complaints" />;
   if (phase === 'loading')
     return (
       <div className="page">
-        <PageHead go={e} title="Transaction monitoring" crumbs={adminCrumbs('Transactions')} />
+        <PageHead go={e} title="Complaints & disputes" crumbs={adminCrumbs('Complaints')} />
       </div>
     );
-  let rows = (board && board.transactions) || [];
-  return (
-    <div className="page">
-      <PageHead go={e} title="Transaction monitoring" crumbs={adminCrumbs('Transactions')} />
-      <Notice tone="warn">
-        All transactions are simulated in this prototype; no payment gateway is connected.
-      </Notice>
-      {phase === 'failed' ? (
-        <p className="xs muted mt16">Transactions could not be loaded.</p>
-      ) : rows.length ? (
-        <Card pad={false} className="mt16">
-          <DataTable
-            cols={[
-              {
-                label: 'Transaction',
-                key: 'id',
-              },
-              {
-                label: 'Party',
-                key: 'party',
-              },
-              {
-                label: 'Type',
-                render: (row) => (row.kind === 'Token' ? 'Token (simulated)' : row.kind),
-              },
-              {
-                label: 'Amount',
-                right: true,
-                render: (row) => formatINR(row.amount),
-              },
-              {
-                label: 'Date',
-                render: (row) => formatDate(row.created_on),
-              },
-              {
-                label: 'Status',
-                render: (row) => <Badge>{row.status}</Badge>,
-              },
-            ]}
-            rows={rows}
-          />
-        </Card>
-      ) : (
-        <p className="xs muted mt16">No transactions stored yet.</p>
-      )}
-    </div>
-  );
-}
-export function AdminComplaints({ go: e }) {
-  let { s: t, a: n, toast } = useApp(),
-    [a, i] = useState(null),
-    [s, o] = useState('');
+  let rows = (board && board.complaints) || [],
+    apply = (status) => {
+      if (saving.current || !open) return;
+      saving.current = true;
+      updateAdminComplaint(open.id, status)
+        .then((data) => {
+          setBoard(data);
+          setOpen(null);
+          toast('Complaint updated');
+        })
+        .catch((error) => {
+          toast((error && error.message) || 'Could not update the complaint', 'err');
+        })
+        .finally(() => {
+          saving.current = false;
+        });
+    };
   return (
     <div className="page">
       <PageHead go={e} title="Complaints & disputes" crumbs={adminCrumbs('Complaints')} />
-      <Card pad={false}>
-        <DataTable
-          cols={[
-            {
-              label: 'ID',
-              key: 'id',
-            },
-            {
-              label: 'Subject',
-              render: (l) => <b className="small">{l.subject}</b>,
-            },
-            {
-              label: 'Raised by',
-              key: 'by',
-            },
-            {
-              label: 'Against',
-              key: 'against',
-            },
-            {
-              label: 'Priority',
-              render: (l) => (
-                <Badge
-                  tone={l.priority === 'High' ? 'red' : l.priority === 'Medium' ? 'amber' : 'grey'}
-                >
-                  {l.priority}
-                </Badge>
-              ),
-            },
-            {
-              label: 'Date',
-              render: (l) => formatDate(l.date),
-            },
-            {
-              label: 'Status',
-              render: (l) => <Badge>{l.status}</Badge>,
-            },
-          ]}
-          rows={t.complaints}
-          onRow={(l) => {
-            (i(l), o(''));
-          }}
-        />
-      </Card>
+      {phase === 'failed' ? (
+        <p className="xs muted">Complaints could not be loaded.</p>
+      ) : rows.length ? (
+        <Card pad={false}>
+          <DataTable
+            cols={[
+              {
+                label: 'ID',
+                key: 'id',
+              },
+              {
+                label: 'Subject',
+                render: (l) => <b className="small">{l.subject}</b>,
+              },
+              {
+                label: 'Raised by',
+                key: 'by',
+              },
+              {
+                label: 'Against',
+                key: 'against',
+              },
+              {
+                label: 'Priority',
+                render: (l) => (
+                  <Badge
+                    tone={l.priority === 'High' ? 'red' : l.priority === 'Medium' ? 'amber' : 'grey'}
+                  >
+                    {l.priority}
+                  </Badge>
+                ),
+              },
+              {
+                label: 'Date',
+                render: (l) => formatDate(l.date),
+              },
+              {
+                label: 'Status',
+                render: (l) => <Badge>{l.status}</Badge>,
+              },
+            ]}
+            rows={rows}
+            onRow={(l) => setOpen(l)}
+          />
+        </Card>
+      ) : (
+        <p className="xs muted">No complaints stored yet.</p>
+      )}
       <Drawer
-        open={!!a}
-        onClose={() => i(null)}
-        title={a && `${a.id} \xB7 ${a.subject}`}
+        open={!!open}
+        onClose={() => setOpen(null)}
+        title={open && `${open.id} \xB7 ${open.subject}`}
         footer={
-          a && (
+          open && (
             <>
-              <Button
-                v="ghost"
-                onClick={() => {
-                  (n.setComplaint(a.id, 'Escalated'), i(null));
-                }}
-              >
+              <Button v="ghost" onClick={() => apply('Escalated')}>
                 Escalate
               </Button>
-              <Button
-                v="outline"
-                onClick={() => {
-                  (n.setComplaint(a.id, 'Investigating'), i(null));
-                }}
-              >
+              <Button v="outline" onClick={() => apply('Investigating')}>
                 Investigating
               </Button>
-              <Button
-                v="emerald"
-                onClick={() => {
-                  (n.setComplaint(a.id, 'Resolved'), i(null));
-                }}
-              >
+              <Button v="emerald" onClick={() => apply('Resolved')}>
                 Resolve
               </Button>
             </>
           )
         }
       >
-        {a && (
+        {open && (
           <div className="stack12">
             <div className="spec-grid">
               {[
-                ['Raised by', a.by],
-                ['Against', a.against],
-                ['Priority', a.priority],
-                ['Status', t.complaints.find((l) => l.id === a.id).status],
+                ['Raised by', open.by],
+                ['Against', open.against],
+                ['Priority', open.priority],
+                ['Status', open.status],
               ].map(([l, m]) => (
                 <div key={l}>
                   <span className="xs muted">{l}</span>
@@ -2030,29 +2019,7 @@ export function AdminComplaints({ go: e }) {
                 </div>
               ))}
             </div>
-            {a.against.includes('4471') && (
-              <Button
-                v="danger"
-                size="sm"
-                icon="ban"
-                onClick={() => {
-                  n.setUser('buyers', 'b11', 'Suspended');
-                }}
-              >
-                Suspend Unknown User 4471
-              </Button>
-            )}
-            <Textarea label="Internal note" value={s} onChange={(l) => o(l.target.value)} />
-            <Button
-              size="sm"
-              v="outline"
-              disabled={!s.trim()}
-              onClick={() => {
-                (o(''), toast('Internal note added'));
-              }}
-            >
-              Add note
-            </Button>
+            <p className="small">{open.details}</p>
           </div>
         )}
       </Drawer>
@@ -2060,80 +2027,61 @@ export function AdminComplaints({ go: e }) {
   );
 }
 export function AdminNotifications({ go: e }) {
-  let { s: t } = useApp(),
-    [n, r] = useState('email'),
+  let [n, r] = useState('email'),
     [a, i] = useState(0),
-    s = [
-      {
-        title: 'Someone joined your group',
-        body: 'Kiran Rao joined \u201CReddy Family & Friends \u2014 Skyline\u201D.',
-      },
-      {
-        title: 'Your group reached 50% of its target',
-        body: 'Kokapet Lake-view 3 BHK Buyers is halfway to Tier 3.',
-      },
-      {
-        title: 'A new pricing tier has been unlocked',
-        body: 'Tier 2 (\u20B976 L) threshold reached \u2014 awaiting your acceptance.',
-      },
-      {
-        title: 'Builder approved the group offer',
-        body: 'Aurevia Developers confirmed \u20B976 L per unit until 31 Dec.',
-      },
-      {
-        title: 'Site visit confirmed',
-        body: 'Sat 28 Nov, 10:30 AM at Aurevia Skyline.',
-      },
-      {
-        title: 'Builder responded to your enquiry',
-        body: 'Floor-rise charges apply as per the price list.',
-      },
-      {
-        title: 'Group offer expires soon',
-        body: 'Offer ends in 3 days.',
-      },
-      {
-        title: 'Booking status changed',
-        body: 'Unit B-1104: Token pending.',
-      },
-    ];
+    [board, , phase] = useAdminBoard(getAdminNotificationTemplates);
+  if (phase === 'refused') return <AdminSignIn go={e} page="a-notifs" />;
+  if (phase === 'loading')
+    return (
+      <div className="page">
+        <PageHead go={e} title="Notification templates" crumbs={adminCrumbs('Notifications')} />
+      </div>
+    );
+  let s = (board && board.templates) || [],
+    chosen = s[a] || s[0];
   return (
     <div className="page">
       <PageHead go={e} title="Notification templates" crumbs={adminCrumbs('Notifications')} />
-      <div className="grid-1-2">
-        <Card pad={false}>
-          {s.map((o, l) => (
-            <button key={l} className={cx('tpl', a === l && 'on')} onClick={() => i(l)}>
-              <Icon n="bell" s={15} />
-              <span className="small">{o.title}</span>
-            </button>
-          ))}
-        </Card>
-        <Card>
-          <Tabs
-            tabs={[
-              {
-                value: 'email',
-                label: 'Email',
-              },
-              {
-                value: 'sms',
-                label: 'SMS',
-              },
-              {
-                value: 'whatsapp',
-                label: 'WhatsApp',
-              },
-            ]}
-            value={n}
-            onChange={r}
-          />
-          <div className="preview-wrap mt16">
-            <EmailPreview ch={n} n={s[a]} />
-          </div>
-          <p className="xs muted center mt12">Simulated — the prototype sends no messages.</p>
-        </Card>
-      </div>
+      {phase === 'failed' ? (
+        <p className="xs muted">Templates could not be loaded.</p>
+      ) : !s.length ? (
+        <p className="xs muted">No templates stored yet.</p>
+      ) : (
+        <div className="grid-1-2">
+          <Card pad={false}>
+            {s.map((o, l) => (
+              <button key={o.id} className={cx('tpl', a === l && 'on')} onClick={() => i(l)}>
+                <Icon n="bell" s={15} />
+                <span className="small">{o.title}</span>
+              </button>
+            ))}
+          </Card>
+          <Card>
+            <Tabs
+              tabs={[
+                {
+                  value: 'email',
+                  label: 'Email',
+                },
+                {
+                  value: 'sms',
+                  label: 'SMS',
+                },
+                {
+                  value: 'whatsapp',
+                  label: 'WhatsApp',
+                },
+              ]}
+              value={n}
+              onChange={r}
+            />
+            <div className="preview-wrap mt16">
+              <EmailPreview ch={n} n={chosen} />
+            </div>
+            <p className="xs muted center mt12">The preview does not send a message.</p>
+          </Card>
+        </div>
+      )}
     </div>
   );
 }
@@ -2293,119 +2241,227 @@ export function AdminReports({ go: e }) {
   );
 }
 export function AdminAudit({ go: e }) {
-  let { s } = useApp(),
-    [n, r] = useState(''),
-    a = s.audit.filter(
-      (i) => !n || (i.actor + i.action + i.target).toLowerCase().includes(n.toLowerCase()),
+  let [n, r] = useState(''),
+    [board, setBoard] = useState(null),
+    [phase, setPhase] = useState('loading');
+  useEffect(() => {
+    let current = true;
+    setPhase('loading');
+    getAdminAudit(n)
+      .then((data) => {
+        if (!current) return;
+        setBoard(data);
+        setPhase('ready');
+      })
+      .catch((error) => {
+        if (!current) return;
+        setBoard(null);
+        setPhase(refusedAdmin(error) ? 'refused' : 'failed');
+      });
+    return () => {
+      current = false;
+    };
+  }, [n]);
+  if (phase === 'refused') return <AdminSignIn go={e} page="a-audit" />;
+  if (phase === 'loading' && !board)
+    return (
+      <div className="page">
+        <PageHead go={e} title="User activity & audit logs" crumbs={adminCrumbs('Audit logs')} />
+      </div>
     );
+  let a = (board && board.events) || [];
   return (
     <div className="page">
       <PageHead go={e} title="User activity & audit logs" crumbs={adminCrumbs('Audit logs')} />
       <SearchFilterRow q={n} setQ={r} ph="Search actor, action or target" />
-      <Card pad={false}>
-        <DataTable
-          cols={[
-            {
-              label: 'Time',
-              render: (i) => <span className="xs nowrap">{i.t}</span>,
-            },
-            {
-              label: 'Actor',
-              key: 'actor',
-            },
-            {
-              label: 'Action',
-              render: (i) => <b className="small">{i.action}</b>,
-            },
-            {
-              label: 'Target',
-              render: (i) => <span className="small">{i.target}</span>,
-            },
-          ]}
-          rows={a}
-        />
-      </Card>
+      {phase === 'failed' ? (
+        <p className="xs muted">Audit logs could not be loaded.</p>
+      ) : !a.length ? (
+        <p className="xs muted">No audit events stored yet.</p>
+      ) : (
+        <Card pad={false}>
+          <DataTable
+            cols={[
+              {
+                label: 'Time',
+                render: (i) => <span className="xs nowrap">{i.t}</span>,
+              },
+              {
+                label: 'Actor',
+                key: 'actor',
+              },
+              {
+                label: 'Action',
+                render: (i) => <b className="small">{i.action}</b>,
+              },
+              {
+                label: 'Target',
+                render: (i) => <span className="small">{i.target}</span>,
+              },
+            ]}
+            rows={a}
+          />
+        </Card>
+      )}
     </div>
   );
 }
 export function AdminSettings({ go: e }) {
-  let { s, a: n, toast } = useApp(),
-    a = s.settings;
+  let { toast } = useApp(),
+    [form, setForm] = useState(null),
+    [phase, setPhase] = useState('loading'),
+    [saving, setSaving] = useState(false);
+  useEffect(() => {
+    let current = true;
+    getAdminSettings()
+      .then((data) => {
+        if (!current) return;
+        setForm(data.settings || null);
+        setPhase('ready');
+      })
+      .catch((error) => {
+        if (!current) return;
+        setForm(null);
+        setPhase(refusedAdmin(error) ? 'refused' : 'failed');
+      });
+    return () => {
+      current = false;
+    };
+  }, []);
+  if (phase === 'refused') return <AdminSignIn go={e} page="a-settings" />;
+  if (phase === 'loading')
+    return (
+      <div className="page narrow">
+        <PageHead go={e} title="Platform settings" crumbs={adminCrumbs('Settings')} />
+      </div>
+    );
+  let change = (key, value) => setForm((current) => (current ? { ...current, [key]: value } : current));
   return (
     <div className="page narrow">
       <PageHead go={e} title="Platform settings" crumbs={adminCrumbs('Settings')} />
-      <Card>
-        <h3>Group buying rules</h3>
-        <div className="stack16 mt12">
-          <div className="row between gap12">
-            <div>
-              <b className="small">Maximum group duration</b>
-              <div className="xs muted">Days from creation to closing</div>
+      {phase === 'failed' ? (
+        <p className="xs muted">Settings could not be loaded.</p>
+      ) : !form ? (
+        <p className="xs muted">No platform settings stored yet.</p>
+      ) : (
+        <>
+          <Card>
+            <h3>Group buying rules</h3>
+            <div className="stack16 mt12">
+              <div className="row between gap12">
+                <div>
+                  <b className="small">Maximum group duration</b>
+                  <div className="xs muted">Days from creation to closing</div>
+                </div>
+                <input
+                  className="input w-auto"
+                  type="number"
+                  value={form.max_group_days}
+                  onChange={(i) => change('max_group_days', +i.target.value)}
+                />
+              </div>
+              <div className="row between gap12">
+                <div>
+                  <b className="small">Minimum buyers between tiers</b>
+                </div>
+                <input
+                  className="input w-auto"
+                  type="number"
+                  value={form.min_tier_gap}
+                  onChange={(i) => change('min_tier_gap', +i.target.value)}
+                />
+              </div>
+              <div className="row between">
+                <div>
+                  <b className="small">Require phone verification to count toward tiers</b>
+                </div>
+                <Toggle on={form.require_phone} onChange={(i) => change('require_phone', i)} />
+              </div>
+              <div className="row between">
+                <div>
+                  <b className="small">Auto-expire groups after closing date</b>
+                </div>
+                <Toggle on={form.auto_expire} onChange={(i) => change('auto_expire', i)} />
+              </div>
+              <div className="row between">
+                <div>
+                  <b className="small">Manual moderation of new listings</b>
+                </div>
+                <Toggle on={form.moderation} onChange={(i) => change('moderation', i)} />
+              </div>
             </div>
-            <input
-              className="input w-auto"
-              type="number"
-              value={a.maxGroupDays}
-              onChange={(i) => n.setSetting('maxGroupDays', +i.target.value)}
+          </Card>
+          <Card className="mt16">
+            <h3>Commercials</h3>
+            <div className="row between gap12 mt12">
+              <div>
+                <b className="small">Platform success fee (% of booking value)</b>
+                <div className="xs muted">Charged to builders on confirmed bookings (illustrative)</div>
+              </div>
+              <input
+                className="input w-auto"
+                type="number"
+                step="0.1"
+                value={form.platform_fee}
+                onChange={(i) => change('platform_fee', +i.target.value)}
+              />
+            </div>
+          </Card>
+          <Card className="mt16">
+            <h3>Support contact</h3>
+            <div className="stack16 mt12">
+              <Input
+                label="Support email"
+                value={form.support_email || ''}
+                onChange={(i) => change('support_email', i.target.value)}
+              />
+              <Input
+                label="Support phone"
+                value={form.support_phone || ''}
+                onChange={(i) => change('support_phone', i.target.value)}
+              />
+              <Input
+                label="Support hours"
+                value={form.support_hours || ''}
+                onChange={(i) => change('support_hours', i.target.value)}
+              />
+              <Input
+                label="Support address"
+                value={form.support_address || ''}
+                onChange={(i) => change('support_address', i.target.value)}
+              />
+            </div>
+          </Card>
+          <Card className="mt16">
+            <h3>Legal disclaimers</h3>
+            <Textarea
+              label="Shown on every group page"
+              value={form.disclaimer}
+              onChange={(i) => change('disclaimer', i.target.value)}
             />
-          </div>
-          <div className="row between gap12">
-            <div>
-              <b className="small">Minimum buyers between tiers</b>
+            <div className="row end mt12">
+              <Button
+                disabled={saving}
+                onClick={() => {
+                  if (saving) return;
+                  setSaving(true);
+                  saveAdminSettings(form)
+                    .then((data) => {
+                      setForm(data.settings || null);
+                      toast('Settings saved');
+                    })
+                    .catch((error) => {
+                      toast((error && error.message) || 'Could not save settings', 'err');
+                    })
+                    .finally(() => setSaving(false));
+                }}
+              >
+                Save settings
+              </Button>
             </div>
-            <input
-              className="input w-auto"
-              type="number"
-              value={a.minTierGap}
-              onChange={(i) => n.setSetting('minTierGap', +i.target.value)}
-            />
-          </div>
-          <div className="row between">
-            <div>
-              <b className="small">Require phone verification to count toward tiers</b>
-            </div>
-            <Toggle on={a.requirePhone} onChange={(i) => n.setSetting('requirePhone', i)} />
-          </div>
-          <div className="row between">
-            <div>
-              <b className="small">Auto-expire groups after closing date</b>
-            </div>
-            <Toggle on={a.autoExpire} onChange={(i) => n.setSetting('autoExpire', i)} />
-          </div>
-          <div className="row between">
-            <div>
-              <b className="small">Manual moderation of new listings</b>
-            </div>
-            <Toggle on={a.moderation} onChange={(i) => n.setSetting('moderation', i)} />
-          </div>
-        </div>
-      </Card>
-      <Card className="mt16">
-        <h3>Commercials</h3>
-        <div className="row between gap12 mt12">
-          <div>
-            <b className="small">Platform success fee (% of booking value)</b>
-            <div className="xs muted">Charged to builders on confirmed bookings (illustrative)</div>
-          </div>
-          <input
-            className="input w-auto"
-            type="number"
-            step="0.1"
-            value={a.platformFee}
-            onChange={(i) => n.setSetting('platformFee', +i.target.value)}
-          />
-        </div>
-      </Card>
-      <Card className="mt16">
-        <h3>Legal disclaimers</h3>
-        <Textarea
-          label="Shown on every group page"
-          defaultValue="Ekatra does not guarantee legal title, property quality, financing or purchase completion. Savings are estimates until confirmed by the builder."
-        />
-        <div className="row end mt12">
-          <Button onClick={() => toast('Settings saved')}>Save settings</Button>
-        </div>
-      </Card>
+          </Card>
+        </>
+      )}
     </div>
   );
 }

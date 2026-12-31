@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.core.audit import record_user_audit
 from app.core.errors import AuthError
 from app.modules.catalog.builder_portal import ensure_builder
 from app.modules.catalog.logos import (
@@ -292,6 +293,7 @@ def submit_builder_verification(db: Session, user: User, ip: str) -> dict:
         ),
         {"builder_id": builder_id},
     )
+    record_user_audit(db, user, "Submitted verification", user.company or "Builder")
     db.commit()
     return profile_payload(db, builder_id)
 

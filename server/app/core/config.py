@@ -23,9 +23,10 @@ class Settings(BaseSettings):
     smtp_username: str = ""
     smtp_password: str = ""
     smtp_from: str = ""
+    site_url: str = ""
     media_root: str = "media"
 
-    @field_validator("contact_to_email", "smtp_host", "smtp_username", "smtp_password", "smtp_from")
+    @field_validator("contact_to_email", "smtp_host", "smtp_username", "smtp_password", "smtp_from", "site_url")
     @classmethod
     def strip_mail(cls, value: str) -> str:
         return value.strip()

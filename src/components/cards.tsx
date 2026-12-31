@@ -1,5 +1,6 @@
 // @ts-nocheck
-import { categoryKind } from '../data/seed';
+import { publicMediaSrc } from '../api/catalog';
+import { defaultPropertyPhoto } from '../data/photos';
 import {
   approvedTierIndex,
   currentPrice,
@@ -16,7 +17,6 @@ import {
   Icon,
   IconButton,
   ProgressBar,
-  PropertyArt,
   cx,
   daysUntil,
   formatDate,
@@ -25,14 +25,15 @@ import {
   useIsMobile,
 } from './ui';
 export const PropertyImage = ({ p, view: t = 'ext', className: n, style: r }) => (
-  <PropertyArt
-    kind={categoryKind(p.category)}
-    seed={p.seed}
-    sky={p.sky}
-    view={t}
+  <img
+    src={
+      p && p.coverMediaId
+        ? publicMediaSrc(p.coverMediaId)
+        : defaultPropertyPhoto((p && (p.category || p.kind)) || '')
+    }
+    alt={(p && p.title) || ''}
     className={n}
-    style={r}
-    label={p.title}
+    style={{ objectFit: 'cover', width: '100%', height: '100%', ...(r || {}) }}
   />
 );
 export function PropertyCard({ p: e, go, list }) {

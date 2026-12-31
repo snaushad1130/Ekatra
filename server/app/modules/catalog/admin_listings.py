@@ -1,6 +1,7 @@
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.core.audit import record_user_audit
 from app.core.errors import AuthError
 
 LIST_LIMIT = 50
@@ -21,7 +22,10 @@ def _rows(db: Session, status: str) -> list[dict]:
         text(
             "SELECT p.seed_key, p.title, p.category, p.art_seed, p.price, p.area, "
             "p.listing_status, b.name AS builder_name, b.verification, "
-            "pr.name AS project_name, pr.rera "
+            "pr.name AS project_name, pr.rera, "
+            "(SELECT m.id FROM project_media AS m WHERE m.project_id = p.project_id "
+            "AND m.status = 'Live' AND m.kind IN ('Project images', 'Property images') "
+            "ORDER BY m.id DESC LIMIT 1) AS cover_media_id "
             "FROM properties AS p "
             "INNER JOIN builders AS b ON b.id = p.builder_id "
             "INNER JOIN projects AS pr ON pr.id = p.project_id "
@@ -37,6 +41,7 @@ def _rows(db: Session, status: str) -> list[dict]:
             "title": str(row["title"] or ""),
             "category": str(row["category"] or ""),
             "art_seed": int(row["art_seed"] or 0),
+            "cover_media_id": str(row["cover_media_id"]) if row.get("cover_media_id") else "",
             "price": int(row["price"] or 0),
             "area": int(row["area"] or 0),
             "listing_status": str(row["listing_status"] or ""),
@@ -69,12 +74,12 @@ def load_admin_listings(db: Session) -> dict:
     return payload
 
 
-def decide_listing(db: Session, seed_key: str, status: str) -> dict:
+def decide_listing(db: Session, seed_key: str, status: str, actor=None) -> dict:
     if status not in ("Published", "Rejected"):
         raise AuthError(422, "invalid_status", "That decision is not available.")
     row = db.execute(
         text(
-            "SELECT p.id, p.listing_status, b.verification "
+            "SELECT p.id, p.title, p.listing_status, b.verification "
             "FROM properties AS p "
             "INNER JOIN builders AS b ON b.id = p.builder_id "
             "WHERE p.seed_key = :seed_key"
@@ -99,5 +104,6 @@ def decide_listing(db: Session, seed_key: str, status: str) -> dict:
     if result.rowcount == 0:
         db.rollback()
         raise AuthError(409, "listing_changed", "This listing changed. Refresh and try again.")
+    record_user_audit(db, actor, status + " listing", str(row["title"] or seed_key))
     db.commit()
     return load_admin_listings(db)

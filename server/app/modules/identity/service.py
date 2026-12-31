@@ -1,3 +1,5 @@
+import hashlib
+import hmac
 import re
 import secrets
 from datetime import datetime, timedelta, timezone
@@ -7,19 +9,39 @@ from google.oauth2 import id_token
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
+from app.core.audit import record_user_audit
 from app.core.config import get_settings
 from app.core.errors import AuthError
 from app.core.logging import get_logger
 from app.core.security import hash_password, verify_password
-from app.modules.catalog.service import load_dashboard_recommendations, load_saved_cards
+from app.modules.catalog.service import (
+    load_compared_cards,
+    load_dashboard_recommendations,
+    load_recent_cards,
+    load_saved_cards,
+)
 from app.modules.groups.service import load_member_dashboard
 from app.modules.identity.models import BuyerProfile, LoginAttempt, User
 from app.modules.identity.photos import save_original, stored_photo
-from app.modules.identity.schemas import AccountPatch, GoogleIn, LoginIn, OtpIn, PasswordIn, RegisterIn
+from app.modules.identity.schemas import (
+    AccountPatch,
+    ForgotIn,
+    GoogleIn,
+    LoginIn,
+    OtpIn,
+    PasswordIn,
+    RegisterIn,
+    ResetIn,
+)
 
 log = get_logger(__name__)
 WINDOW = timedelta(minutes=15)
 MAX_ATTEMPTS = 8
+RESET_WINDOW = timedelta(minutes=15)
+RESET_LIMIT = 5
+RESET_TTL = timedelta(minutes=10)
+RESET_MESSAGE = "If an account exists for that email, a reset link will be sent."
+RESET_INVALID = "This reset link is no longer valid. Request a fresh token."
 
 
 def utcnow() -> datetime:
@@ -122,6 +144,7 @@ def register_user(db: Session, data: RegisterIn) -> User:
     db.flush()
     if user.role == "buyer":
         db.add(_buyer_profile(user))
+    record_user_audit(db, user, "Registered", user.role + " account")
     db.commit()
     db.refresh(user)
     return user
@@ -225,6 +248,7 @@ def google_user(db: Session, data: GoogleIn) -> User:
         db.flush()
         if user.role == "buyer":
             db.add(_buyer_profile(user))
+        record_user_audit(db, user, "Registered", user.role + " account")
         db.commit()
         db.refresh(user)
         return user
@@ -235,23 +259,16 @@ def google_user(db: Session, data: GoogleIn) -> User:
     return user
 
 
-PROFILE_CITIES = {
-    "Hyderabad",
-    "Bengaluru",
-    "Chennai",
-    "Pune",
-    "Mumbai",
-    "Vijayawada",
-    "Visakhapatnam",
-}
-PROFILE_TYPES = {
-    "Apartment",
-    "Villa",
-    "Independent house",
-    "Residential plot",
-    "Farm land",
-    "Office space",
-}
+def _profile_cities(db: Session) -> set[str]:
+    rows = db.execute(text("SELECT name FROM cities ORDER BY sort_order, id LIMIT 50")).scalars()
+    return {str(name) for name in rows}
+
+
+def _profile_types(db: Session) -> set[str]:
+    rows = db.execute(
+        text("SELECT name FROM categories WHERE enabled = 1 ORDER BY sort_order, id LIMIT 50")
+    ).scalars()
+    return {str(name) for name in rows}
 
 
 def update_account(db: Session, user: User, data: AccountPatch) -> User:
@@ -268,15 +285,17 @@ def update_account(db: Session, user: User, data: AccountPatch) -> User:
     profile = user.profile
     if data.city is not None:
         city = data.city.strip()
-        if city and city not in PROFILE_CITIES:
+        if city and city not in _profile_cities(db):
             raise AuthError(422, "unknown_city", "Choose a city from the list.")
         profile.city = city or None
     if data.cities is not None:
-        if any(city not in PROFILE_CITIES for city in data.cities):
+        known_cities = _profile_cities(db)
+        if any(city not in known_cities for city in data.cities):
             raise AuthError(422, "unknown_city", "Choose a city from the list.")
         profile.cities = list(dict.fromkeys(data.cities))
     if data.prefs is not None:
-        if any(pref not in PROFILE_TYPES for pref in data.prefs):
+        known_types = _profile_types(db)
+        if any(pref not in known_types for pref in data.prefs):
             raise AuthError(422, "unknown_type", "Choose a property type from the list.")
         profile.prefs = list(dict.fromkeys(data.prefs))
     if data.budget_min is not None:
@@ -339,6 +358,127 @@ def change_phone(db: Session, user: User, phone: str, code: str, ip: str) -> Use
     return user
 
 
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _guard_reset_attempts(db: Session, email: str, ip: str) -> None:
+    since = utcnow() - RESET_WINDOW
+    count = db.execute(
+        text(
+            "SELECT COUNT(*) FROM password_reset_attempts "
+            "WHERE email = :email AND created_at >= :since"
+        ),
+        {"email": email, "since": since},
+    ).scalar()
+    if count is not None and int(count) >= RESET_LIMIT:
+        log.warning("password reset rate limited", extra={"user_id": "-"})
+        raise AuthError(429, "rate_limited", "Too many attempts. Try again later.")
+    db.execute(
+        text(
+            "INSERT INTO password_reset_attempts (email, ip, created_at) "
+            "VALUES (:email, :ip, :created_at)"
+        ),
+        {"email": email, "ip": (ip or "unknown")[:64], "created_at": utcnow()},
+    )
+    db.commit()
+
+
+def _invalidate_reset_tokens(db: Session, user_id: int, now: datetime) -> None:
+    db.execute(
+        text(
+            "UPDATE password_reset_tokens SET used_at = :now "
+            "WHERE user_id = :user_id AND used_at IS NULL"
+        ),
+        {"now": now, "user_id": user_id},
+    )
+    db.execute(
+        text(
+            "UPDATE password_reset_mail AS m "
+            "INNER JOIN password_reset_tokens AS t ON t.id = m.token_id "
+            "SET m.send_token = NULL, m.status = 'cancelled' "
+            "WHERE t.user_id = :user_id AND m.status = 'pending'"
+        ),
+        {"user_id": user_id},
+    )
+
+
+def request_password_reset(db: Session, data: ForgotIn, ip: str) -> dict:
+    _guard_reset_attempts(db, data.email, ip)
+    user = db.scalar(select(User).where(User.email == data.email))
+    if user is None or not user.password_hash or user.deactivated_at is not None:
+        return {"message": RESET_MESSAGE}
+    now = utcnow()
+    raw = secrets.token_urlsafe(32)
+    _invalidate_reset_tokens(db, user.id, now)
+    db.execute(
+        text(
+            "INSERT INTO password_reset_tokens (user_id, token_hash, expires_at, created_at) "
+            "VALUES (:user_id, :token_hash, :expires_at, :created_at)"
+        ),
+        {
+            "user_id": user.id,
+            "token_hash": _token_hash(raw),
+            "expires_at": now + RESET_TTL,
+            "created_at": now,
+        },
+    )
+    token_id = db.execute(text("SELECT LAST_INSERT_ID()")).scalar()
+    db.execute(
+        text(
+            "INSERT INTO password_reset_mail (token_id, send_token, status, attempts, created_at) "
+            "VALUES (:token_id, :send_token, 'pending', 0, :created_at)"
+        ),
+        {"token_id": token_id, "send_token": raw, "created_at": now},
+    )
+    record_user_audit(db, user, "Requested password reset", "account")
+    db.commit()
+    return {"message": RESET_MESSAGE}
+
+
+def reset_password(db: Session, data: ResetIn) -> dict:
+    now = utcnow()
+    digest = _token_hash(data.token.strip())
+    row = db.execute(
+        text(
+            "SELECT t.id, t.user_id, t.token_hash, t.expires_at, t.used_at, u.password_hash, u.deactivated_at "
+            "FROM password_reset_tokens AS t "
+            "INNER JOIN users AS u ON u.id = t.user_id "
+            "WHERE t.token_hash = :token_hash"
+        ),
+        {"token_hash": digest},
+    ).mappings().first()
+    if (
+        row is None
+        or not hmac.compare_digest(str(row["token_hash"]), digest)
+        or row["used_at"] is not None
+        or row["expires_at"] is None
+        or row["expires_at"] <= now
+        or not row["password_hash"]
+        or row["deactivated_at"] is not None
+    ):
+        raise AuthError(400, "reset_invalid", RESET_INVALID)
+    user = db.get(User, int(row["user_id"]))
+    if user is None:
+        raise AuthError(400, "reset_invalid", RESET_INVALID)
+    user.password_hash = hash_password(data.password)
+    user.password_changed_at = now
+    db.execute(
+        text("UPDATE password_reset_tokens SET used_at = :now WHERE id = :id"),
+        {"now": now, "id": int(row["id"])},
+    )
+    db.execute(
+        text(
+            "UPDATE password_reset_mail SET send_token = NULL, status = 'cancelled' "
+            "WHERE token_id = :token_id AND status = 'pending'"
+        ),
+        {"token_id": int(row["id"])},
+    )
+    record_user_audit(db, user, "Reset password", "account")
+    db.commit()
+    return {"message": "Password updated. You can now sign in."}
+
+
 def change_password(db: Session, user: User, data: PasswordIn) -> User:
     if not user.password_hash:
         raise AuthError(400, "password_not_set", "This account signs in with Google.")
@@ -350,6 +490,11 @@ def change_password(db: Session, user: User, data: PasswordIn) -> User:
     db.commit()
     db.refresh(user)
     return user
+
+
+def load_saved_page(db: Session, user_id: int) -> dict:
+    cards = load_saved_cards(db, user_id, 50)
+    return {"ids": list_saved_ids(db, user_id), "properties": cards["properties"]}
 
 
 def list_saved_ids(db: Session, user_id: int) -> list[str]:
@@ -397,6 +542,10 @@ def set_saved(db: Session, user_id: int, seed_key: str, saved: bool) -> list[str
 
 
 COMPARE_LIMIT = 4
+
+
+def load_compared_page(db: Session, user_id: int) -> dict:
+    return {"ids": list_compared_ids(db, user_id), "properties": load_compared_cards(db, user_id)}
 
 
 def list_compared_ids(db: Session, user_id: int) -> list[str]:
@@ -468,4 +617,32 @@ def load_buyer_dashboard(db: Session, user_id: int) -> dict:
         "saved_count": saved["count"],
         "saved": saved["properties"],
         "recommendations": load_dashboard_recommendations(db, user_id),
+        "recent": load_recent_cards(db, user_id),
     }
+
+
+def load_recent_page(db: Session, user_id: int) -> dict:
+    properties = load_recent_cards(db, user_id)
+    return {"ids": [row["seed_key"] for row in properties], "properties": properties}
+
+
+def record_recent_view(db: Session, user_id: int, seed_key: str) -> dict:
+    property_id = db.execute(
+        text(
+            "SELECT id FROM properties "
+            "WHERE seed_key = :seed_key AND listing_status = 'Published'"
+        ),
+        {"seed_key": seed_key},
+    ).scalar()
+    if property_id is None:
+        raise AuthError(404, "unknown_property", "That property is not listed.")
+    db.execute(
+        text(
+            "INSERT INTO recently_viewed (user_id, property_id, viewed_at) "
+            "VALUES (:user_id, :property_id, CURRENT_TIMESTAMP) "
+            "ON DUPLICATE KEY UPDATE viewed_at = CURRENT_TIMESTAMP"
+        ),
+        {"user_id": user_id, "property_id": property_id},
+    )
+    db.commit()
+    return load_recent_page(db, user_id)

@@ -1,5 +1,5 @@
 -- Current table shape for sign-in, sign-up, the buyer account, the guest home,
--- explore, group buying, joining a group, compare, site visits, and the contact form.
+-- explore, group buying, joining a group, compare, site visits, contact, complaints, notifications, audit events, platform settings, password reset, buyer-created groups, project media, recently viewed listings, and group invitations.
 -- InnoDB, utf8mb4. An existing database receives later changes through Alembic
 -- and this file is updated in the same change.
 
@@ -254,15 +254,18 @@ CREATE TABLE IF NOT EXISTS groups (
   starts_on DATE NULL,
   expires_on DATE NULL,
   idempotency_key VARCHAR(80) NULL,
+  creator_user_id BIGINT NULL,
   PRIMARY KEY (id),
   CONSTRAINT uq_groups_seed_key UNIQUE (seed_key),
   CONSTRAINT uq_groups_idempotency_key UNIQUE (idempotency_key),
   CONSTRAINT fk_groups_property_id FOREIGN KEY (property_id) REFERENCES properties (id),
   CONSTRAINT fk_groups_project_id FOREIGN KEY (project_id) REFERENCES projects (id),
   CONSTRAINT fk_groups_builder_id FOREIGN KEY (builder_id) REFERENCES builders (id),
+  CONSTRAINT fk_groups_creator_user_id FOREIGN KEY (creator_user_id) REFERENCES users (id),
   KEY ix_groups_status (status),
   KEY ix_groups_builder_id (builder_id),
-  KEY ix_groups_type_status (group_type, status)
+  KEY ix_groups_type_status (group_type, status),
+  KEY ix_groups_creator_user_id (creator_user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS offer_save_attempts (
@@ -297,11 +300,13 @@ CREATE TABLE IF NOT EXISTS compared_properties (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS group_members (
+  id BIGINT NOT NULL AUTO_INCREMENT,
   user_id BIGINT NOT NULL,
   group_id BIGINT NOT NULL,
   idempotency_key VARCHAR(80) NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (user_id, group_id),
+  CONSTRAINT uq_group_members_id UNIQUE (id),
   CONSTRAINT fk_group_members_user_id FOREIGN KEY (user_id) REFERENCES users (id),
   CONSTRAINT fk_group_members_group_id FOREIGN KEY (group_id) REFERENCES groups (id),
   CONSTRAINT uq_group_members_idempotency_key UNIQUE (idempotency_key),
@@ -362,18 +367,6 @@ CREATE TABLE IF NOT EXISTS booking_events (
   PRIMARY KEY (id),
   CONSTRAINT fk_booking_events_booking_id FOREIGN KEY (booking_id) REFERENCES bookings (id),
   KEY ix_booking_events_booking_id (booking_id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
-CREATE TABLE IF NOT EXISTS payments (
-  id BIGINT NOT NULL AUTO_INCREMENT,
-  booking_id BIGINT NOT NULL,
-  amount BIGINT NOT NULL,
-  kind VARCHAR(40) NOT NULL,
-  status VARCHAR(20) NOT NULL,
-  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (id),
-  CONSTRAINT uq_payments_booking_id UNIQUE (booking_id),
-  CONSTRAINT fk_payments_booking_id FOREIGN KEY (booking_id) REFERENCES bookings (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS booking_attempts (
@@ -505,6 +498,73 @@ CREATE TABLE IF NOT EXISTS enquiry_save_attempts (
   KEY ix_enquiry_save_attempts_user_id_created_at (user_id, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS complaints (
+  id BIGINT NOT NULL AUTO_INCREMENT,
+  seed_key VARCHAR(16) NOT NULL,
+  user_id BIGINT NULL,
+  raised_by VARCHAR(120) NOT NULL,
+  against_text VARCHAR(160) NOT NULL,
+  subject VARCHAR(160) NOT NULL,
+  details VARCHAR(2000) NOT NULL,
+  priority VARCHAR(20) NOT NULL,
+  status VARCHAR(40) NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  CONSTRAINT uq_complaints_seed_key UNIQUE (seed_key),
+  CONSTRAINT fk_complaints_user_id FOREIGN KEY (user_id) REFERENCES users (id),
+  KEY ix_complaints_user_id (user_id),
+  KEY ix_complaints_status (status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS complaint_attempts (
+  id BIGINT NOT NULL AUTO_INCREMENT,
+  user_id BIGINT NULL,
+  ip VARCHAR(64) NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY ix_complaint_attempts_ip_created_at (ip, created_at),
+  KEY ix_complaint_attempts_user_id_created_at (user_id, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS notification_templates (
+  id BIGINT NOT NULL AUTO_INCREMENT,
+  template_key VARCHAR(40) NOT NULL,
+  title VARCHAR(160) NOT NULL,
+  body VARCHAR(240) NOT NULL,
+  sort_order INT NOT NULL,
+  PRIMARY KEY (id),
+  CONSTRAINT uq_notification_templates_key UNIQUE (template_key)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS audit_events (
+  id BIGINT NOT NULL AUTO_INCREMENT,
+  actor_user_id BIGINT NULL,
+  actor_label VARCHAR(160) NOT NULL,
+  action VARCHAR(80) NOT NULL,
+  target VARCHAR(240) NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  CONSTRAINT fk_audit_events_actor_user_id FOREIGN KEY (actor_user_id) REFERENCES users (id),
+  KEY ix_audit_events_created_at (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS platform_settings (
+  id BIGINT NOT NULL,
+  max_group_days INT NOT NULL,
+  min_tier_gap INT NOT NULL,
+  require_phone TINYINT(1) NOT NULL,
+  auto_expire TINYINT(1) NOT NULL,
+  moderation TINYINT(1) NOT NULL,
+  platform_fee DECIMAL(5,2) NOT NULL,
+  disclaimer VARCHAR(500) NOT NULL,
+  support_email VARCHAR(255) NOT NULL DEFAULT '',
+  support_phone VARCHAR(32) NOT NULL DEFAULT '',
+  support_hours VARCHAR(120) NOT NULL DEFAULT '',
+  support_address VARCHAR(200) NOT NULL DEFAULT '',
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS testimonials (
   id BIGINT NOT NULL AUTO_INCREMENT,
   author_name VARCHAR(120) NOT NULL,
@@ -512,4 +572,94 @@ CREATE TABLE IF NOT EXISTS testimonials (
   body VARCHAR(500) NOT NULL,
   sort_order INT NOT NULL,
   PRIMARY KEY (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS password_reset_tokens (
+  id BIGINT NOT NULL AUTO_INCREMENT,
+  user_id BIGINT NOT NULL,
+  token_hash CHAR(64) NOT NULL,
+  expires_at DATETIME NOT NULL,
+  used_at DATETIME NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  CONSTRAINT uq_password_reset_tokens_hash UNIQUE (token_hash),
+  CONSTRAINT fk_password_reset_tokens_user_id FOREIGN KEY (user_id) REFERENCES users (id),
+  KEY ix_password_reset_tokens_user_id (user_id),
+  KEY ix_password_reset_tokens_expires_at (expires_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS password_reset_mail (
+  id BIGINT NOT NULL AUTO_INCREMENT,
+  token_id BIGINT NOT NULL,
+  send_token VARCHAR(128) NULL,
+  status VARCHAR(20) NOT NULL,
+  attempts INT NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  sent_at DATETIME NULL,
+  PRIMARY KEY (id),
+  CONSTRAINT uq_password_reset_mail_token_id UNIQUE (token_id),
+  CONSTRAINT fk_password_reset_mail_token_id FOREIGN KEY (token_id) REFERENCES password_reset_tokens (id),
+  KEY ix_password_reset_mail_status (status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS password_reset_attempts (
+  id BIGINT NOT NULL AUTO_INCREMENT,
+  email VARCHAR(255) NOT NULL,
+  ip VARCHAR(64) NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY ix_password_reset_attempts_email (email),
+  KEY ix_password_reset_attempts_created_at (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS group_create_attempts (
+  id BIGINT NOT NULL AUTO_INCREMENT,
+  user_id BIGINT NOT NULL,
+  ip VARCHAR(64) NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  CONSTRAINT fk_group_create_attempts_user_id FOREIGN KEY (user_id) REFERENCES users (id),
+  KEY ix_group_create_attempts_user_id_created_at (user_id, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS project_media (
+  id BIGINT NOT NULL AUTO_INCREMENT,
+  project_id BIGINT NOT NULL,
+  builder_id BIGINT NOT NULL,
+  kind VARCHAR(40) NOT NULL,
+  file_name VARCHAR(160) NOT NULL,
+  stored_path VARCHAR(240) NOT NULL,
+  status VARCHAR(20) NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  CONSTRAINT fk_project_media_project_id FOREIGN KEY (project_id) REFERENCES projects (id),
+  CONSTRAINT fk_project_media_builder_id FOREIGN KEY (builder_id) REFERENCES builders (id),
+  KEY ix_project_media_project_id_status (project_id, status),
+  KEY ix_project_media_builder_id (builder_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS recently_viewed (
+  user_id BIGINT NOT NULL,
+  property_id BIGINT NOT NULL,
+  viewed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (user_id, property_id),
+  CONSTRAINT fk_recently_viewed_user_id FOREIGN KEY (user_id) REFERENCES users (id),
+  CONSTRAINT fk_recently_viewed_property_id FOREIGN KEY (property_id) REFERENCES properties (id),
+  KEY ix_recently_viewed_user_viewed_at (user_id, viewed_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS group_invites (
+  id BIGINT NOT NULL AUTO_INCREMENT,
+  group_id BIGINT NOT NULL,
+  inviter_user_id BIGINT NOT NULL,
+  channel VARCHAR(20) NOT NULL,
+  recipient VARCHAR(255) NOT NULL DEFAULT '',
+  token_hash CHAR(64) NOT NULL,
+  status VARCHAR(20) NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  CONSTRAINT uq_group_invites_token_hash UNIQUE (token_hash),
+  CONSTRAINT fk_group_invites_group_id FOREIGN KEY (group_id) REFERENCES groups (id),
+  CONSTRAINT fk_group_invites_inviter_user_id FOREIGN KEY (inviter_user_id) REFERENCES users (id),
+  KEY ix_group_invites_group_id (group_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

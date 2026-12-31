@@ -25,6 +25,7 @@ export type Account = {
   budgetMax: number | null;
   notifications: AccountNotifications;
   photo: boolean;
+  expiresInSeconds: number;
 };
 
 export class ApiError extends Error {
@@ -54,6 +55,7 @@ type AccountResponse = {
   budget_max?: number | null;
   notifications: AccountNotifications;
   photo?: boolean;
+  expires_in_seconds?: number;
 };
 
 type GoogleCredential = { credential: string };
@@ -90,6 +92,7 @@ const mapAccount = (raw: AccountResponse): Account => ({
   budgetMax: raw.budget_max ?? null,
   notifications: raw.notifications,
   photo: !!raw.photo,
+  expiresInSeconds: Math.max(0, Number(raw.expires_in_seconds) || 0),
 });
 
 export const toSession = (account: Account) => ({
@@ -109,6 +112,8 @@ export const toSession = (account: Account) => ({
   passwordChangedAt: account.passwordChangedAt,
   notifications: account.notifications,
   photo: account.photo,
+  expiresInSeconds: account.expiresInSeconds,
+  expiresAt: Date.now() + account.expiresInSeconds * 1000,
 });
 
 async function send(path: string, options: RequestInit = {}, allowAnonymous = false): Promise<Account | null> {
@@ -189,6 +194,41 @@ export const changePassword = (currentPassword: string, newPassword: string) =>
     method: 'POST',
     body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
   });
+
+const postAuth = async (path: string, body: Record<string, string>) => {
+  if (!apiBaseUrl) {
+    throw new ApiError('not_configured', 'The API address is not configured.');
+  }
+  let response: Response;
+  try {
+    response = await fetch(`${apiBaseUrl}${path}`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw new ApiError('unavailable', 'The account service is not running.');
+  }
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) {
+    const error = payload && payload.error;
+    throw new ApiError(
+      (error && error.code) || 'request_failed',
+      (error && error.message) || 'Something went wrong.',
+      payload && payload.request_id,
+    );
+  }
+  return (payload && payload.message) || '';
+};
+
+export const requestPasswordReset = (email: string) => postAuth('/auth/forgot', { email });
+
+export const resetAccountPassword = (token: string, password: string) =>
+  postAuth('/auth/reset', { token, password });
 
 export const logoutAccount = async () => {
   if (!apiBaseUrl) return;

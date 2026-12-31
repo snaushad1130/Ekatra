@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.core.audit import record_user_audit
 from app.core.errors import AuthError
 
 LIST_LIMIT = 50
@@ -49,7 +50,7 @@ def load_admin_buyers(db: Session) -> dict:
     }
 
 
-def set_buyer_status(db: Session, user_id: int, status: str) -> dict:
+def set_buyer_status(db: Session, user_id: int, status: str, actor=None) -> dict:
     if status not in ("Active", "Deactivated"):
         raise AuthError(422, "invalid_status", "That status is not available.")
     row = db.execute(
@@ -75,5 +76,6 @@ def set_buyer_status(db: Session, user_id: int, status: str) -> dict:
         if result.rowcount == 0:
             db.rollback()
             raise AuthError(409, "account_changed", "This account changed. Refresh and try again.")
+        record_user_audit(db, actor, "Account → " + status, "Buyer account")
         db.commit()
     return load_admin_buyers(db)

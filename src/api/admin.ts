@@ -160,6 +160,7 @@ export type AdminProject = {
   category: string;
   kind: string;
   art_seed: number;
+  cover_media_id?: string;
   available_units: number;
   total_units: number;
   rera: string;
@@ -270,21 +271,93 @@ export type AdminBookings = {
 
 export const getAdminBookings = () => readAdmin<AdminBookings>('/admin/bookings');
 
-export type AdminTransaction = {
+export type AdminComplaint = {
   id: string;
-  party: string;
-  kind: string;
-  amount: number;
+  by: string;
+  against: string;
+  subject: string;
+  details: string;
+  priority: string;
   status: string;
-  created_on: string;
-  booking_id: string;
+  date: string;
 };
 
-export type AdminTransactions = {
-  transactions: AdminTransaction[];
+export type AdminComplaints = {
+  complaints: AdminComplaint[];
 };
 
-export const getAdminTransactions = () => readAdmin<AdminTransactions>('/admin/transactions');
+export const getAdminComplaints = () => readAdmin<AdminComplaints>('/admin/complaints');
+
+export type AdminAuditEvent = {
+  id: string;
+  t: string;
+  actor: string;
+  action: string;
+  target: string;
+};
+
+export type AdminAudit = {
+  events: AdminAuditEvent[];
+};
+
+export const getAdminAudit = (q = '') =>
+  readAdmin<AdminAudit>(`/admin/audit${q ? `?q=${encodeURIComponent(q)}` : ''}`);
+
+export type AdminPlatformSettings = {
+  max_group_days: number;
+  min_tier_gap: number;
+  require_phone: boolean;
+  auto_expire: boolean;
+  moderation: boolean;
+  platform_fee: number;
+  disclaimer: string;
+  support_email: string;
+  support_phone: string;
+  support_hours: string;
+  support_address: string;
+};
+
+export type AdminSettingsPayload = {
+  settings: AdminPlatformSettings | null;
+};
+
+export const getAdminSettings = () => readAdmin<AdminSettingsPayload>('/admin/settings');
+
+export const saveAdminSettings = (settings: AdminPlatformSettings) =>
+  sendAdmin<AdminSettingsPayload>('/admin/settings', settings);
+
+export type AdminNotificationTemplate = {
+  id: string;
+  title: string;
+  body: string;
+};
+
+export type AdminNotificationTemplates = {
+  templates: AdminNotificationTemplate[];
+};
+
+export type AdminInboxNotification = {
+  id: string;
+  title: string;
+  body: string;
+  created_at: string;
+  icon: string;
+  page: string;
+  page_id?: string;
+  read: boolean;
+};
+
+export const getAdminNotificationTemplates = () =>
+  readAdmin<AdminNotificationTemplates>('/admin/notification-templates');
+
+export const getAdminNotifications = () =>
+  readAdmin<{ notifications: AdminInboxNotification[] }>('/admin/notifications');
+
+export const markAdminNotifications = (keys: string[]) =>
+  postAdmin<{ notifications: AdminInboxNotification[] }>('/admin/notifications/read', { keys });
+
+export const updateAdminComplaint = (id: string, status: 'Investigating' | 'Escalated' | 'Resolved') =>
+  sendAdmin<AdminComplaints>(`/admin/complaints/${encodeURIComponent(id)}`, { status });
 
 export const getAdminGroups = (query: { q?: string; status?: string; view?: string } = {}) =>
   readAdmin<{ groups: Parameters<typeof asStoredGroup>[0][] }>(`/admin/groups${groupQuery(query)}`).then(
@@ -311,6 +384,7 @@ export type AdminListing = {
   title: string;
   category: string;
   art_seed: number;
+  cover_media_id?: string;
   price: number;
   area: number;
   listing_status: string;

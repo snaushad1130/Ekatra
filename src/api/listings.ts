@@ -16,6 +16,7 @@ export type ListingsPayload = {
   listings: ListingProperty[];
   localities: string[];
   categories: string[];
+  amenities: string[];
   lookups: HomeLookups;
 };
 
@@ -37,6 +38,8 @@ type ListingRow = {
   property_possession: string;
   listing_status: string;
   art_seed: number;
+  inventory?: number;
+  cover_media_id?: string;
   group_seed: string;
   group_name: string;
   group_type: string;
@@ -54,6 +57,9 @@ type ListingRow = {
   possession: string;
   project_status: string;
   rera: string;
+  project_address?: string;
+  total_units?: number;
+  available_units?: number;
   project_amenities: string[];
   builder_seed: string;
   builder_name: string;
@@ -68,6 +74,7 @@ type ListingsResponse = {
   listings: ListingRow[];
   localities: string[];
   categories?: string[];
+  amenities?: string[];
 };
 
 export type ListingQuery = {
@@ -126,6 +133,8 @@ const mapListings = (raw: ListingsResponse): ListingsPayload => {
       status: row.status,
       listingStatus: row.listing_status,
       seed: row.art_seed,
+      coverMediaId: row.cover_media_id || '',
+      inventory: row.inventory || 0,
       plotArea: row.plot_area || 0,
       possession: row.property_possession || '',
     };
@@ -141,6 +150,9 @@ const mapListings = (raw: ListingsResponse): ListingsPayload => {
       possession: row.possession,
       status: row.project_status,
       rera: row.rera,
+      address: row.project_address || '',
+      totalUnits: row.total_units || 0,
+      availableUnits: row.available_units || 0,
       amenities: row.project_amenities || [],
     };
     const builder: HomeBuilder = {
@@ -177,6 +189,7 @@ const mapListings = (raw: ListingsResponse): ListingsPayload => {
     listings,
     localities: raw.localities || [],
     categories: raw.categories || [],
+    amenities: raw.amenities || [],
     lookups,
   };
 };
@@ -261,6 +274,43 @@ async function savedRequest(path: string, options: RequestInit = {}, allowAnonym
 
 export const getSaved = () => savedRequest('/account/saved', { method: 'GET' }, true);
 
+export type SavedCardsPayload = {
+  ids: string[];
+  listings: ListingProperty[];
+  lookups: HomeLookups;
+};
+
+export const getSavedCards = async (): Promise<SavedCardsPayload> => {
+  if (!apiBaseUrl) {
+    throw new ApiError('not_configured', 'The API address is not configured.');
+  }
+  let response: Response;
+  try {
+    response = await fetch(`${apiBaseUrl}/account/saved`, { credentials: 'include' });
+  } catch {
+    throw new ApiError('unavailable', 'The account service is not running.');
+  }
+  const body = await response.json().catch(() => null);
+  if (!response.ok || !body) {
+    const error = body && body.error;
+    throw new ApiError(
+      (error && error.code) || 'request_failed',
+      (error && error.message) || 'Something went wrong.',
+      body && body.request_id,
+    );
+  }
+  const mapped = mapListings({
+    total: (body.properties || []).length,
+    listings: body.properties || [],
+    localities: [],
+  });
+  return {
+    ids: body.ids || [],
+    listings: mapped.listings,
+    lookups: mapped.lookups,
+  };
+};
+
 export const putSaved = async (id: string, saved: boolean) => {
   const ids = await savedRequest('/account/saved', {
     method: 'PUT',
@@ -271,6 +321,98 @@ export const putSaved = async (id: string, saved: boolean) => {
 };
 
 export const getCompare = () => savedRequest('/account/compare', { method: 'GET' }, true);
+
+export const getCompareCards = async (): Promise<SavedCardsPayload | null> => {
+  if (!apiBaseUrl) {
+    throw new ApiError('not_configured', 'The API address is not configured.');
+  }
+  let response: Response;
+  try {
+    response = await fetch(`${apiBaseUrl}/account/compare`, { credentials: 'include' });
+  } catch {
+    throw new ApiError('unavailable', 'The account service is not running.');
+  }
+  if (response.status === 401) return null;
+  const body = await response.json().catch(() => null);
+  if (!response.ok || !body) {
+    const error = body && body.error;
+    throw new ApiError(
+      (error && error.code) || 'request_failed',
+      (error && error.message) || 'Something went wrong.',
+      body && body.request_id,
+    );
+  }
+  const mapped = mapListings({
+    total: (body.properties || []).length,
+    listings: body.properties || [],
+    localities: [],
+  });
+  return {
+    ids: body.ids || [],
+    listings: mapped.listings,
+    lookups: mapped.lookups,
+  };
+};
+
+export const getRecentCards = async (): Promise<SavedCardsPayload | null> => {
+  if (!apiBaseUrl) {
+    throw new ApiError('not_configured', 'The API address is not configured.');
+  }
+  let response: Response;
+  try {
+    response = await fetch(`${apiBaseUrl}/account/recent`, { credentials: 'include' });
+  } catch {
+    throw new ApiError('unavailable', 'The account service is not running.');
+  }
+  if (response.status === 401) return null;
+  const body = await response.json().catch(() => null);
+  if (!response.ok || !body) {
+    const error = body && body.error;
+    throw new ApiError(
+      (error && error.code) || 'request_failed',
+      (error && error.message) || 'Something went wrong.',
+      body && body.request_id,
+    );
+  }
+  const mapped = mapListings({
+    total: (body.properties || []).length,
+    listings: body.properties || [],
+    localities: [],
+  });
+  return {
+    ids: body.ids || [],
+    listings: mapped.listings,
+    lookups: mapped.lookups,
+  };
+};
+
+export const recordRecentView = async (id: string) => {
+  if (!apiBaseUrl) {
+    throw new ApiError('not_configured', 'The API address is not configured.');
+  }
+  let response: Response;
+  try {
+    response = await fetch(`${apiBaseUrl}/account/recent`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id }),
+    });
+  } catch {
+    throw new ApiError('unavailable', 'The account service is not running.');
+  }
+  if (response.status === 401) return null;
+  const body = await response.json().catch(() => null);
+  if (!response.ok || !body) {
+    const error = body && body.error;
+    throw new ApiError(
+      (error && error.code) || 'request_failed',
+      (error && error.message) || 'Something went wrong.',
+      body && body.request_id,
+    );
+  }
+  return body;
+};
 
 export const putCompare = async (id: string, compared: boolean) => {
   const ids = await savedRequest('/account/compare', {

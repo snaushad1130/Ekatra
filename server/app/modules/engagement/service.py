@@ -6,6 +6,8 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.audit import record_audit
+from app.core.db import call_procedure
 from app.core.errors import AuthError
 
 VISIT_LIMIT = 50
@@ -60,21 +62,16 @@ def _require_slot(slot: str) -> str:
 
 
 def list_visits(db: Session, user_id: int) -> list[dict]:
-    rows = db.execute(
-        text(
-            "SELECT v.id, p.seed_key, v.visit_on, v.slot, v.status, v.note "
-            "FROM site_visits AS v "
-            "INNER JOIN properties AS p ON p.id = v.property_id "
-            "WHERE v.user_id = :user_id AND p.listing_status = 'Published' "
-            "ORDER BY v.visit_on, v.slot, v.id "
-            "LIMIT :limit"
-        ),
-        {"user_id": user_id, "limit": VISIT_LIMIT},
-    ).mappings()
+    rows = call_procedure(db, "list_buyer_visits", {"user_id": user_id, "row_limit": VISIT_LIMIT})
     return [
         {
             "id": str(row["id"]),
             "property_id": _text(row["seed_key"]),
+            "property_title": _text(row["title"]),
+            "project_name": _text(row["project_name"]),
+            "locality": _text(row["locality"]),
+            "city": _text(row["city"]),
+            "builder_name": _text(row["builder_name"]),
             "date": _day(row["visit_on"]),
             "slot": _text(row["slot"]),
             "status": _text(row["status"]),
@@ -203,6 +200,11 @@ def request_visit(
                 "idempotency_key": idempotency_key,
             },
         )
+        title = db.execute(
+            text("SELECT title FROM properties WHERE id = :property_id"),
+            {"property_id": property_id},
+        ).scalar()
+        record_audit(db, "Site visit requested", str(title or seed_key), user_id=user_id)
         db.commit()
     except AuthError:
         db.rollback()
@@ -251,6 +253,7 @@ def reschedule_visit(
                 "user_id": user_id,
             },
         )
+        record_audit(db, "Site visit changed", str(visit_id), user_id=user_id)
         db.commit()
     except AuthError:
         db.rollback()
@@ -276,6 +279,7 @@ def cancel_visit(db: Session, user_id: int, visit_id: int) -> list[dict]:
             ),
             {"updated_at": _utcnow(), "visit_id": visit_id, "user_id": user_id},
         )
+        record_audit(db, "Site visit cancelled", str(visit_id), user_id=user_id)
         db.commit()
     except AuthError:
         db.rollback()
@@ -357,6 +361,11 @@ def create_enquiry(
                 "idempotency_key": idempotency_key,
             },
         )
+        title = db.execute(
+            text("SELECT title FROM properties WHERE id = :property_id"),
+            {"property_id": property_id},
+        ).scalar()
+        record_audit(db, "Enquiry sent", str(title or seed_key), user_id=user_id)
         db.commit()
     except IntegrityError:
         db.rollback()

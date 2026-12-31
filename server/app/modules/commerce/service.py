@@ -6,6 +6,8 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.audit import record_user_audit
+from app.core.db import call_procedure
 from app.core.errors import AuthError
 from app.modules.groups.service import approved_unit_price
 from app.modules.identity.models import User
@@ -13,29 +15,26 @@ from app.modules.identity.models import User
 LIST_LIMIT = 50
 ATTEMPT_LIMIT = 10
 ATTEMPT_WINDOW = timedelta(minutes=15)
-TOKEN_AMOUNT = 500_000
 REQUEST_STATUS = "Awaiting builder"
-TOKEN_STATUS = "Token pending"
 AGREEMENT_STATUS = "Agreement pending"
 CONFIRMED_STATUS = "Confirmed"
 BOOKABLE = {"Offer confirmed", "Booking in progress"}
-COUNT_STATUSES = (REQUEST_STATUS, TOKEN_STATUS, AGREEMENT_STATUS, CONFIRMED_STATUS)
+COUNT_STATUSES = (REQUEST_STATUS, AGREEMENT_STATUS, CONFIRMED_STATUS)
+AGREEMENT_STEP = 1
+CONFIRMED_STEP = 2
 
 _BOOKING_COLUMNS = (
     "SELECT b.id, b.seed_key, b.unit, b.price, b.status, b.step, b.created_at, "
     "p.seed_key AS property_seed, p.title AS property_title, "
     "pr.name AS project_name, "
     "g.seed_key AS group_seed, g.name AS group_name, g.status AS group_status, "
-    "bd.name AS builder_name, u.name AS buyer_name, "
-    "pay.id AS payment_id, pay.amount AS payment_amount, pay.kind AS payment_kind, "
-    "pay.status AS payment_status, pay.created_at AS payment_created "
+    "bd.name AS builder_name, u.name AS buyer_name "
     "FROM bookings AS b "
     "INNER JOIN users AS u ON u.id = b.user_id "
     "INNER JOIN properties AS p ON p.id = b.property_id "
     "INNER JOIN projects AS pr ON pr.id = p.project_id "
     "INNER JOIN groups AS g ON g.id = b.group_id "
     "INNER JOIN builders AS bd ON bd.id = b.builder_id "
-    "LEFT JOIN payments AS pay ON pay.booking_id = b.id "
 )
 
 
@@ -88,18 +87,6 @@ def _charge(db: Session, user_id: int, ip: str) -> None:
     db.commit()
 
 
-def _payment(row) -> dict | None:
-    if not row["payment_id"]:
-        return None
-    return {
-        "id": str(_int(row["payment_id"])),
-        "amount": _int(row["payment_amount"]),
-        "kind": _text(row["payment_kind"]),
-        "status": _text(row["payment_status"]),
-        "created_on": _day(row["payment_created"]),
-    }
-
-
 def _payload(row) -> dict:
     return {
         "id": _text(row["seed_key"]),
@@ -116,7 +103,6 @@ def _payload(row) -> dict:
         "status": _text(row["status"]),
         "step": _int(row["step"]),
         "created_on": _day(row["created_at"]),
-        "payment": _payment(row),
     }
 
 
@@ -154,7 +140,7 @@ def accept_offer(db: Session, user: User, seed_key: str, ip: str) -> dict:
     _charge(db, user.id, ip)
     _known_seed(seed_key)
     group = db.execute(
-        text("SELECT id, status FROM groups WHERE seed_key = :seed_key FOR UPDATE"),
+        text("SELECT id, name, status FROM groups WHERE seed_key = :seed_key FOR UPDATE"),
         {"seed_key": seed_key},
     ).mappings().first()
     if group is None:
@@ -182,6 +168,7 @@ def accept_offer(db: Session, user: User, seed_key: str, ip: str) -> dict:
             ),
             {"user_id": user.id, "group_id": group_id, "created_at": _utcnow()},
         )
+        record_user_audit(db, user, "Accepted group offer", str(group["name"] or seed_key))
         db.commit()
     except IntegrityError:
         db.rollback()
@@ -210,7 +197,7 @@ def request_booking(db: Session, user: User, seed_key: str, unit: str, idempoten
         return {"booking": _payload(existing), "group_status": existing["group_status"]}
     group = db.execute(
         text(
-            "SELECT id, status, property_id, builder_id, regular_price, verified_count, tiers "
+            "SELECT id, name, status, property_id, builder_id, regular_price, verified_count, tiers "
             "FROM groups WHERE seed_key = :seed_key FOR UPDATE"
         ),
         {"seed_key": seed_key},
@@ -251,6 +238,25 @@ def request_booking(db: Session, user: User, seed_key: str, unit: str, idempoten
     if price is None:
         db.rollback()
         raise AuthError(422, "price_unapproved", "The builder has not approved a tier yet.")
+    pricing = db.execute(
+        text("SELECT pricing FROM properties WHERE id = :property_id"),
+        {"property_id": int(group["property_id"])},
+    ).scalar()
+    stored_units = []
+    if isinstance(pricing, str) and pricing:
+        pricing = json.loads(pricing)
+    if isinstance(pricing, dict):
+        stored_units = [
+            str(item.get("u"))
+            for item in (pricing.get("units") or [])
+            if isinstance(item, dict) and item.get("u")
+        ]
+    if not stored_units:
+        db.rollback()
+        raise AuthError(422, "no_units", "No units are stored for this listing.")
+    if unit not in stored_units:
+        db.rollback()
+        raise AuthError(422, "invalid_unit", "Choose a stored unit.")
     booking_key = "bk" + secrets.token_hex(4)
     now = _utcnow()
     try:
@@ -298,6 +304,7 @@ def request_booking(db: Session, user: User, seed_key: str, unit: str, idempoten
                 {"group_id": group_id},
             )
             status = "Booking in progress"
+        record_user_audit(db, user, "Booking requested", str(group["name"] or seed_key))
         db.commit()
     except IntegrityError:
         db.rollback()
@@ -331,55 +338,24 @@ def load_buyer_bookings(db: Session, user: User) -> dict:
         ),
         {"user_id": user.id, "row_limit": LIST_LIMIT},
     ).scalars()
+    documents = call_procedure(
+        db, "list_booking_documents", {"user_id": user.id, "row_limit": LIST_LIMIT}
+    )
     return {
         "bookings": [_payload(row) for row in rows],
         "accepted": [str(item) for item in accepted],
+        "documents": [
+            {
+                "id": str(row["id"]),
+                "kind": _text(row["kind"]),
+                "file_name": _text(row["file_name"]),
+                "booking_id": _text(row["booking_seed"]),
+                "property_title": _text(row["property_title"]),
+                "project_name": _text(row["project_name"]),
+            }
+            for row in documents
+        ],
     }
-
-
-def record_token_payment(db: Session, user: User, seed_key: str, ip: str) -> dict:
-    _charge(db, user.id, ip)
-    if not seed_key.isalnum() or len(seed_key) > 16:
-        raise AuthError(404, "not_found", "That booking was not found.")
-    booking = db.execute(
-        text(
-            "SELECT id, step FROM bookings "
-            "WHERE seed_key = :seed_key AND user_id = :user_id FOR UPDATE"
-        ),
-        {"seed_key": seed_key, "user_id": user.id},
-    ).mappings().first()
-    if booking is None:
-        db.rollback()
-        raise AuthError(404, "not_found", "That booking was not found.")
-    step = _int(booking["step"])
-    if step == 3:
-        db.rollback()
-        stored = _one(db, "WHERE b.seed_key = :seed_key", {"seed_key": seed_key})
-        return {"booking": _payload(stored)}
-    if step != 2:
-        db.rollback()
-        raise AuthError(422, "invalid_step", "The token is not due on this booking.")
-    booking_id = int(booking["id"])
-    try:
-        db.execute(
-            text(
-                "INSERT INTO payments (booking_id, amount, kind, status, created_at) "
-                "VALUES (:booking_id, :amount, 'Token', 'Success', :created_at)"
-            ),
-            {"booking_id": booking_id, "amount": TOKEN_AMOUNT, "created_at": _utcnow()},
-        )
-        _append_event(db, booking_id, AGREEMENT_STATUS, 3)
-        db.commit()
-    except IntegrityError:
-        db.rollback()
-        current = db.execute(
-            text("SELECT step FROM bookings WHERE id = :booking_id"),
-            {"booking_id": booking_id},
-        ).scalar()
-        if _int(current) != 3:
-            raise AuthError(409, "payment_recorded", "That token was already recorded.")
-    stored = _one(db, "WHERE b.seed_key = :seed_key", {"seed_key": seed_key})
-    return {"booking": _payload(stored)}
 
 
 def _builder_id(db: Session, user: User) -> int:
@@ -420,13 +396,14 @@ def decide_builder_booking(db: Session, user: User, seed_key: str, action: str, 
         raise AuthError(404, "not_found", "That booking was not found.")
     step = _int(booking["step"])
     if action == "accept" and step == 0:
-        status, next_step = TOKEN_STATUS, 2
-    elif action == "confirm" and step == 3:
-        status, next_step = CONFIRMED_STATUS, 4
+        status, next_step = AGREEMENT_STATUS, AGREEMENT_STEP
+    elif action == "confirm" and step == AGREEMENT_STEP:
+        status, next_step = CONFIRMED_STATUS, CONFIRMED_STEP
     else:
         db.rollback()
         raise AuthError(422, "invalid_step", "That booking cannot be moved from here.")
     _append_event(db, int(booking["id"]), status, next_step)
+    record_user_audit(db, user, "Booking advanced", seed_key + " → " + status)
     db.commit()
     stored = _one(db, "WHERE b.seed_key = :seed_key", {"seed_key": seed_key})
     return {"booking": _payload(stored)}
@@ -438,7 +415,7 @@ def load_admin_bookings(db: Session) -> dict:
         text(
             "SELECT status, COUNT(*) AS total FROM bookings "
             "WHERE status IN ("
-            "'Awaiting builder', 'Token pending', 'Agreement pending', 'Confirmed'"
+            "'Awaiting builder', 'Agreement pending', 'Confirmed'"
             ") GROUP BY status"
         )
     ).mappings()
@@ -449,32 +426,3 @@ def load_admin_bookings(db: Session) -> dict:
         {"row_limit": LIST_LIMIT},
     ).mappings()
     return {"counts": totals, "bookings": [_payload(row) for row in rows]}
-
-
-def load_admin_transactions(db: Session) -> dict:
-    rows = db.execute(
-        text(
-            "SELECT pay.id, pay.amount, pay.kind, pay.status, pay.created_at, "
-            "u.name AS buyer_name, b.seed_key AS booking_seed "
-            "FROM payments AS pay "
-            "INNER JOIN bookings AS b ON b.id = pay.booking_id "
-            "INNER JOIN users AS u ON u.id = b.user_id "
-            "ORDER BY pay.id DESC "
-            "LIMIT :row_limit"
-        ),
-        {"row_limit": LIST_LIMIT},
-    ).mappings()
-    return {
-        "transactions": [
-            {
-                "id": str(_int(row["id"])),
-                "party": _text(row["buyer_name"]),
-                "kind": _text(row["kind"]),
-                "amount": _int(row["amount"]),
-                "status": _text(row["status"]),
-                "created_on": _day(row["created_at"]),
-                "booking_id": _text(row["booking_seed"]),
-            }
-            for row in rows
-        ]
-    }

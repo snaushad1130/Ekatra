@@ -25,8 +25,17 @@ export type HomeGroup = {
   status: string;
   regular: number;
   tiers: HomeTier[];
-  counts: { interested: number; verified: number };
+  counts: { interested: number; verified: number; accepted?: number; bookingReq?: number; confirmed?: number };
   closing: string;
+  desc?: string;
+  conditions?: string;
+  disclaimer?: string;
+  expiry?: string;
+  maxBuyers?: number;
+  flagged?: boolean;
+  feed?: { id: string; type: string; who: string; text: string; when: string }[];
+  members?: string[];
+  creatorId?: string;
 };
 
 export type HomeProperty = {
@@ -46,6 +55,9 @@ export type HomeProperty = {
   status: string;
   listingStatus: string;
   seed: number;
+  coverMediaId?: string;
+  units?: string[];
+  inventory?: number;
 };
 
 export type HomeBuilder = {
@@ -69,6 +81,10 @@ export type HomeProject = {
   possession: string;
   status: string;
   rera: string;
+  coverMediaId?: string;
+  address?: string;
+  totalUnits?: number;
+  availableUnits?: number;
 };
 
 export type HomeQuote = {
@@ -120,6 +136,8 @@ type PropertyRow = {
   status: string;
   listing_status: string;
   art_seed: number;
+  inventory?: number;
+  cover_media_id?: string;
   group_seed: string;
   group_name: string;
   group_type: string;
@@ -137,6 +155,9 @@ type PropertyRow = {
   possession: string;
   project_status: string;
   rera: string;
+  project_address?: string;
+  total_units?: number;
+  available_units?: number;
   builder_seed: string;
   builder_name: string;
   since_year: number;
@@ -168,6 +189,8 @@ type GroupRow = {
   property_status: string;
   listing_status: string;
   art_seed: number;
+  inventory?: number;
+  cover_media_id?: string;
   project_seed: string;
   project_name: string;
   project_kind: string;
@@ -176,6 +199,9 @@ type GroupRow = {
   possession: string;
   project_status: string;
   rera: string;
+  project_address?: string;
+  total_units?: number;
+  available_units?: number;
   builder_seed: string;
   builder_name: string;
   since_year: number;
@@ -204,6 +230,10 @@ type ProjectRow = {
   possession: string;
   status: string;
   rera: string;
+  address?: string;
+  total_units?: number;
+  available_units?: number;
+  cover_media_id?: string;
   builder_seed: string;
   builder_name: string;
   since_year: number;
@@ -270,6 +300,8 @@ const mapHome = (raw: HomeResponse): HomePayload => {
       status: row.status,
       listingStatus: row.listing_status,
       seed: row.art_seed,
+      coverMediaId: row.cover_media_id || '',
+      inventory: row.inventory || 0,
     };
     const group: HomeGroup = {
       id: row.group_seed,
@@ -296,6 +328,9 @@ const mapHome = (raw: HomeResponse): HomePayload => {
       possession: row.possession,
       status: row.project_status,
       rera: row.rera,
+      address: row.project_address || '',
+      totalUnits: row.total_units || 0,
+      availableUnits: row.available_units || 0,
     };
     remember(lookups.properties, property.id, property);
     remember(lookups.groups, group.id, group);
@@ -345,6 +380,8 @@ const mapHome = (raw: HomeResponse): HomePayload => {
       status: row.property_status,
       listingStatus: row.listing_status,
       seed: row.art_seed,
+      coverMediaId: row.cover_media_id || '',
+      inventory: row.inventory || 0,
     };
     const project: HomeProject = {
       id: row.project_seed,
@@ -358,6 +395,9 @@ const mapHome = (raw: HomeResponse): HomePayload => {
       possession: row.possession,
       status: row.project_status,
       rera: row.rera,
+      address: row.project_address || '',
+      totalUnits: row.total_units || 0,
+      availableUnits: row.available_units || 0,
     };
     remember(lookups.groups, group.id, group);
     remember(lookups.properties, property.id, property);
@@ -401,6 +441,10 @@ const mapHome = (raw: HomeResponse): HomePayload => {
       possession: row.possession,
       status: row.status,
       rera: row.rera,
+      coverMediaId: row.cover_media_id || '',
+      address: row.address || '',
+      totalUnits: row.total_units || 0,
+      availableUnits: row.available_units || 0,
     };
     remember(lookups.projects, project.id, project);
     remember(

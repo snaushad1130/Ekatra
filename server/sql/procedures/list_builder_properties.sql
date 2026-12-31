@@ -16,6 +16,15 @@ BEGIN
     pr.inventory,
     pr.listing_status,
     pr.art_seed,
+    (
+      SELECT m.id
+      FROM project_media AS m
+      WHERE m.project_id = pr.project_id
+        AND m.status = 'Live'
+        AND m.kind IN ('Project images', 'Property images')
+      ORDER BY m.id DESC
+      LIMIT 1
+    ) AS cover_media_id,
     pr.pricing,
     pj.seed_key AS project_seed,
     pj.name AS project_name,

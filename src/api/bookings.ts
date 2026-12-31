@@ -3,8 +3,6 @@ import { ApiError } from './identity';
 
 export const BOOKING_STEPS = [
   'Booking requested',
-  'Builder accepted',
-  'Token payment',
   'Agreement for sale',
   'Booking confirmed',
 ];
@@ -24,18 +22,19 @@ export type StoredBooking = {
   status: string;
   step: number;
   created_on: string;
-  payment: {
-    id: string;
-    amount: number;
-    kind: string;
-    status: string;
-    created_on: string;
-  } | null;
 };
 
 export type BuyerBookings = {
   bookings: StoredBooking[];
   accepted: string[];
+  documents?: {
+    id: string;
+    kind: string;
+    file_name: string;
+    booking_id: string;
+    property_title: string;
+    project_name: string;
+  }[];
 };
 
 const readJson = async <T>(path: string): Promise<T> => {
@@ -97,7 +96,6 @@ export const asAppBooking = (row: StoredBooking, buyerId: string) => ({
   date: row.created_on,
   steps: BOOKING_STEPS,
   step: row.step,
-  payment: row.payment,
   propertyTitle: row.property_title,
   projectName: row.project_name,
   groupName: row.group_name,
@@ -114,6 +112,3 @@ export const requestStoredBooking = (id: string, unit: string, idempotencyKey: s
     `/groups/${encodeURIComponent(id)}/booking`,
     { unit, idempotency_key: idempotencyKey },
   );
-
-export const payBookingToken = (id: string) =>
-  sendJson<{ booking: StoredBooking }>(`/bookings/${encodeURIComponent(id)}`, { action: 'pay' }, 'PATCH');
