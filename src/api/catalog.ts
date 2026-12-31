@@ -15,12 +15,20 @@ export type CatalogContact = {
   address: string;
 };
 
+export type CatalogRates = {
+  gst_residential_uc: number;
+  gst_other_uc: number;
+  gst_ready: number;
+  stamp_duty_pct: number;
+};
+
 export type CatalogPayload = {
   cities: string[];
   categories: CatalogCategory[];
   amenities: string[];
   localities: string[];
   contact: CatalogContact;
+  rates: CatalogRates;
 };
 
 export type PublicMedia = {

@@ -1,6 +1,15 @@
 import { apiBaseUrl } from '../config';
 import { ApiError } from './identity';
-import type { HomeBuilder, HomeGroup, HomeLookups, HomeProject, HomeProperty, HomeTier } from './home';
+import {
+  listingPricing,
+  type HomeBuilder,
+  type HomeGroup,
+  type HomeLookups,
+  type HomeProject,
+  type HomeProperty,
+  type HomeTier,
+  type ListingPricing,
+} from './home';
 
 export type DashboardPayload = {
   joined: number;
@@ -39,6 +48,7 @@ type GroupRow = {
   property_status: string;
   listing_status: string;
   art_seed: number;
+  pricing?: ListingPricing | string | null;
   project_seed: string;
   project_name: string;
   project_kind: string;
@@ -70,6 +80,7 @@ type PropertyRow = {
   listing_status: string;
   art_seed: number;
   inventory?: number;
+  pricing?: ListingPricing | string | null;
   cover_media_id?: string;
   group_seed: string;
   group_name: string;
@@ -142,6 +153,7 @@ const addProperty = (lookups: HomeLookups, row: PropertyRow): HomeProperty => {
     seed: row.art_seed,
     coverMediaId: row.cover_media_id || '',
     inventory: row.inventory || 0,
+    pricing: listingPricing(row.pricing),
   };
   const project: HomeProject = {
     id: row.project_seed,
@@ -236,6 +248,7 @@ export const getDashboard = async (): Promise<DashboardPayload> => {
       status: row.property_status,
       listing_status: row.listing_status,
       art_seed: row.art_seed,
+      pricing: row.pricing,
       group_seed: row.seed_key,
       group_name: row.name,
       group_type: row.group_type,

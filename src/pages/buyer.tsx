@@ -1213,6 +1213,7 @@ export function PropertyDetailPage({ go: e, params }) {
     [x, p] = useState(false),
     [N, f] = useState(false),
     [media, setMedia] = useState([]),
+    [rates, setRates] = useState(null),
     homeRef = useRef(n.guestHome);
   homeRef.current = n.guestHome;
   useEffect(() => {
@@ -1221,6 +1222,19 @@ export function PropertyDetailPage({ go: e, params }) {
       recordRecentView(o.id).catch(() => undefined);
     }
   }, [propertyId, o && o.id]);
+  useEffect(() => {
+    let live = true;
+    getCatalog()
+      .then((data) => {
+        if (live) setRates(data.rates || null);
+      })
+      .catch(() => {
+        if (live) setRates(null);
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
   useEffect(() => {
     if (!o || !o.projectId) {
       setMedia([]);
@@ -1294,7 +1308,7 @@ export function PropertyDetailPage({ go: e, params }) {
     videos = (media || []).filter((item) => item.kind === 'Videos'),
     I = photos.length ? photos : [{ id: '', kind: 'empty', file_name: '' }],
     R = n.favs.includes(o.id),
-    M = costBreakdown(liveGroup ? currentPrice(S) : o.price, o),
+    M = costBreakdown(liveGroup ? currentPrice(S) : o.price, o, rates),
     U = Object.values((n.guestHome && n.guestHome.properties) || {})
       .filter(
         (D) =>
@@ -1618,18 +1632,21 @@ export function PropertyDetailPage({ go: e, params }) {
                 ? 'Based on the current builder-approved group price.'
                 : 'Based on the regular price.'}
               {
-                ' Illustrative \u2014 rates for GST, stamp duty and registration vary by state and transaction. Verify with the builder.'
+                ' Uses stored listing charges and platform GST and stamp-duty rates. Verify with the builder.'
               }
             </p>
             <div className="breakdown">
               {[
                 ['Base price', M.base],
-                ['Additional charges (parking, club, infra \u2014 est.)', M.charges],
+                ['Additional charges (parking, club, other)', M.charges],
                 [
-                  `GST (${(M.gstRate * 100).toFixed(0)}%${M.gstRate ? ', under construction' : ', ready to move'} \u2014 est.)`,
+                  `GST (${(M.gstRate * 100).toFixed(2).replace(/\.00$/, '')}%${M.gstRate ? ', under construction' : ', ready to move'})`,
                   M.gst,
                 ],
-                ['Stamp duty & registration (\u22487%, varies by state)', M.stamp],
+                [
+                  `Stamp duty & registration (${((M.stampRate || 0) * 100).toFixed(2).replace(/\.00$/, '')}%)`,
+                  M.stamp,
+                ],
               ].map(([D, Be]) => (
                 <div key={D} className="row between">
                   <span className="muted small">{D}</span>

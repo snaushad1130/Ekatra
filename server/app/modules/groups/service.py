@@ -59,16 +59,36 @@ def _tiers(value):
     return value or []
 
 
-def _units(value):
+def _pricing_dict(value):
     if isinstance(value, str):
         value = json.loads(value) if value else None
     if not isinstance(value, dict):
+        return None
+    return value
+
+
+def _units(value):
+    stored = _pricing_dict(value)
+    if stored is None:
         return []
     names = []
-    for item in value.get("units") or []:
+    for item in stored.get("units") or []:
         if isinstance(item, dict) and item.get("u"):
             names.append(str(item.get("u")))
     return names
+
+
+def _public_pricing(value):
+    stored = _pricing_dict(value)
+    if stored is None:
+        return None
+    return {
+        "parking": _int(stored.get("parking")),
+        "club": _int(stored.get("club")),
+        "reg": float(stored.get("reg") or 0),
+        "maint": float(stored.get("maint") or 0),
+        "other": _int(stored.get("other")),
+    }
 
 
 def _optional_int(value) -> int | None:
@@ -907,6 +927,7 @@ def _group_row(row: dict) -> dict:
         "art_seed": _int(row["art_seed"]),
         "inventory": _int(row["inventory"]) if row.get("inventory") is not None else 0,
         "units": _units(row.get("pricing")),
+        "pricing": _public_pricing(row.get("pricing")),
         "cover_media_id": _text(row["cover_media_id"]) if row.get("cover_media_id") else "",
         "project_seed": _text(row["project_seed"]),
         "project_name": _text(row["project_name"]),

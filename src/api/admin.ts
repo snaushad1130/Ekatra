@@ -310,6 +310,10 @@ export type AdminPlatformSettings = {
   auto_expire: boolean;
   moderation: boolean;
   platform_fee: number;
+  gst_residential_uc: number;
+  gst_other_uc: number;
+  gst_ready: number;
+  stamp_duty_pct: number;
   disclaimer: string;
   support_email: string;
   support_phone: string;

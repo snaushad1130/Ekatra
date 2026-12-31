@@ -1,6 +1,15 @@
 import { apiBaseUrl } from '../config';
 import { ApiError } from './identity';
-import type { HomeBuilder, HomeGroup, HomeLookups, HomeProject, HomeProperty, HomeTier } from './home';
+import {
+  listingPricing,
+  type HomeBuilder,
+  type HomeGroup,
+  type HomeLookups,
+  type HomeProject,
+  type HomeProperty,
+  type HomeTier,
+  type ListingPricing,
+} from './home';
 
 export type GroupsPayload = {
   total: number;
@@ -37,6 +46,7 @@ type GroupRow = {
   art_seed: number;
   inventory?: number;
   units?: string[];
+  pricing?: ListingPricing | string | null;
   project_address?: string;
   total_units?: number;
   available_units?: number;
@@ -156,6 +166,7 @@ const mapGroups = (raw: GroupsResponse): GroupsPayload => {
       coverMediaId: row.cover_media_id || '',
       inventory: row.inventory || 0,
       units: row.units || [],
+      pricing: listingPricing(row.pricing),
     };
     const project: HomeProject = {
       id: row.project_seed,

@@ -150,6 +150,7 @@ def _property_row(row: dict) -> dict:
         "listing_status": _text(row["listing_status"]),
         "art_seed": _int(row["art_seed"]),
         "inventory": _int(row["inventory"]) if row.get("inventory") is not None else 0,
+        "pricing": _pricing(row.get("pricing")),
         "cover_media_id": _text(row["cover_media_id"]) if row.get("cover_media_id") else "",
         "group_seed": _text(row["group_seed"]),
         "group_name": _text(row["group_name"]),
@@ -196,6 +197,26 @@ def _json_list(value) -> list:
     if not isinstance(value, list):
         return []
     return value
+
+
+def _pricing(value):
+    if isinstance(value, str):
+        value = json.loads(value) if value else None
+    if not isinstance(value, dict):
+        return None
+    return {
+        "parking": _int(value.get("parking")),
+        "club": _int(value.get("club")),
+        "reg": float(value.get("reg") or 0),
+        "maint": float(value.get("maint") or 0),
+        "other": _int(value.get("other")),
+    }
+
+
+def _rate(value) -> float:
+    if value is None or value == "":
+        return 0.0
+    return float(value)
 
 
 def load_explore_listings(db: Session, filters: dict) -> dict:
@@ -321,5 +342,11 @@ def load_catalog(db: Session, city: str = "") -> dict:
             "phone": _text(settings.get("support_phone")),
             "hours": _text(settings.get("support_hours")),
             "address": _text(settings.get("support_address")),
+        },
+        "rates": {
+            "gst_residential_uc": _rate(settings.get("gst_residential_uc")),
+            "gst_other_uc": _rate(settings.get("gst_other_uc")),
+            "gst_ready": _rate(settings.get("gst_ready")),
+            "stamp_duty_pct": _rate(settings.get("stamp_duty_pct")),
         },
     }

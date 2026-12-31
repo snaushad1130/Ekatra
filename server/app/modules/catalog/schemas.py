@@ -143,6 +143,10 @@ class PlatformSettingsIn(BaseModel):
     auto_expire: bool
     moderation: bool
     platform_fee: float = Field(ge=0, le=100)
+    gst_residential_uc: float = Field(ge=0, le=100)
+    gst_other_uc: float = Field(ge=0, le=100)
+    gst_ready: float = Field(ge=0, le=100)
+    stamp_duty_pct: float = Field(ge=0, le=100)
     disclaimer: str = Field(min_length=1, max_length=500)
     support_email: str = Field(default="", max_length=255)
     support_phone: str = Field(default="", max_length=32)

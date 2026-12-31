@@ -462,8 +462,22 @@ export function GroupDetailPage({ go: e, params }) {
     [N, f] = useState('overview'),
     fromApiBuyer = !!(n.session && n.session.fromApi && n.session.role === 'buyer'),
     saving = useRef(false),
-    homeRef = useRef(n.guestHome);
+    homeRef = useRef(n.guestHome),
+    [rates, setRates] = useState(null);
   homeRef.current = n.guestHome;
+  useEffect(() => {
+    let live = true;
+    getCatalog()
+      .then((data) => {
+        if (live) setRates(data.rates || null);
+      })
+      .catch(() => {
+        if (live) setRates(null);
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
   useEffect(() => {
     if (!fromApiBuyer) return undefined;
     let current = true;
@@ -538,7 +552,7 @@ export function GroupDetailPage({ go: e, params }) {
       var Ft;
       return Ue.groupId === o.id && Ue.buyerId === ((Ft = n.session) == null ? void 0 : Ft.refId);
     }),
-    tt = costBreakdown(currentPrice(o), v),
+    tt = costBreakdown(currentPrice(o), v, rates),
     Wt = ['Expired', 'Cancelled'].includes(o.status),
     Kt = () =>
       I === 'builder' ||
@@ -929,14 +943,17 @@ export function GroupDetailPage({ go: e, params }) {
                 <p className="xs muted">
                   {'At '}
                   {Re >= 0 ? 'the current approved tier' : 'regular price'}
-                  {' \u2014 illustrative; rates vary by state.'}
+                  {'. Uses stored listing charges and platform GST and stamp-duty rates.'}
                 </p>
                 <div className="breakdown">
                   {[
                     ['Base price', tt.base],
-                    ['Additional charges (est.)', tt.charges],
-                    [`GST (${(tt.gstRate * 100).toFixed(0)}%, est.)`, tt.gst],
-                    ['Stamp duty & registration (\u22487%)', tt.stamp],
+                    ['Additional charges', tt.charges],
+                    [`GST (${(tt.gstRate * 100).toFixed(2).replace(/\.00$/, '')}%)`, tt.gst],
+                    [
+                      `Stamp duty & registration (${((tt.stampRate || 0) * 100).toFixed(2).replace(/\.00$/, '')}%)`,
+                      tt.stamp,
+                    ],
                   ].map(([Ue, Ft]) => (
                     <div key={Ue} className="row between">
                       <span className="muted small">{Ue}</span>

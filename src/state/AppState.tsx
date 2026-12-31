@@ -139,19 +139,38 @@ const recomputeGroupStatus = (e) => (
           : 'Open'),
   e
 );
-export const costBreakdown = (e, t) => {
-  let n = ['Residential'].includes(categoryGroup(t.category)),
-    a = t.status === 'Under construction' ? (n ? 0.05 : 0.12) : 0,
-    i = t.category.includes('plot') || t.category.includes('land') ? 15e4 : n ? 45e4 : 6e5,
-    s = Math.round(e * a),
-    o = Math.round(e * 0.07);
+export const costBreakdown = (e, t, rates) => {
+  let stored = t && t.pricing,
+    charges = stored
+      ? Math.round((Number(stored.parking) || 0) + (Number(stored.club) || 0) + (Number(stored.other) || 0))
+      : 0,
+    residential = categoryGroup(t && t.category) === 'Residential',
+    underConstruction = t && t.status === 'Under construction',
+    gstPct = !rates
+      ? 0
+      : underConstruction
+        ? residential
+          ? Number(rates.gst_residential_uc) || 0
+          : Number(rates.gst_other_uc) || 0
+        : Number(rates.gst_ready) || 0,
+    stampPct =
+      stored && stored.reg != null && stored.reg !== ''
+        ? Number(stored.reg) || 0
+        : rates
+          ? Number(rates.stamp_duty_pct) || 0
+          : 0,
+    gstRate = gstPct / 100,
+    stampRate = stampPct / 100,
+    gst = Math.round(e * gstRate),
+    stamp = Math.round(e * stampRate);
   return {
     base: e,
-    charges: i,
-    gst: s,
-    gstRate: a,
-    stamp: o,
-    total: e + i + s + o,
+    charges,
+    gst,
+    gstRate,
+    stamp,
+    stampRate,
+    total: e + charges + gst + stamp,
   };
 };
 let idCounter = 100;

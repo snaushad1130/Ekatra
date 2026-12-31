@@ -43,6 +43,7 @@ BEGIN
     p.listing_status,
     p.art_seed,
     p.inventory,
+    p.pricing,
     (
       SELECT m.id
       FROM project_media AS m

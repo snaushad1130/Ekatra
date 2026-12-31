@@ -2406,6 +2406,55 @@ export function AdminSettings({ go: e }) {
                 onChange={(i) => change('platform_fee', +i.target.value)}
               />
             </div>
+            <div className="row between gap12 mt12">
+              <div>
+                <b className="small">GST, residential under construction (%)</b>
+              </div>
+              <input
+                className="input w-auto"
+                type="number"
+                step="0.1"
+                value={form.gst_residential_uc}
+                onChange={(i) => change('gst_residential_uc', +i.target.value)}
+              />
+            </div>
+            <div className="row between gap12 mt12">
+              <div>
+                <b className="small">GST, other under construction (%)</b>
+              </div>
+              <input
+                className="input w-auto"
+                type="number"
+                step="0.1"
+                value={form.gst_other_uc}
+                onChange={(i) => change('gst_other_uc', +i.target.value)}
+              />
+            </div>
+            <div className="row between gap12 mt12">
+              <div>
+                <b className="small">GST, ready to move (%)</b>
+              </div>
+              <input
+                className="input w-auto"
+                type="number"
+                step="0.1"
+                value={form.gst_ready}
+                onChange={(i) => change('gst_ready', +i.target.value)}
+              />
+            </div>
+            <div className="row between gap12 mt12">
+              <div>
+                <b className="small">Default stamp duty and registration (%)</b>
+                <div className="xs muted">Used when a listing has no stored registration rate</div>
+              </div>
+              <input
+                className="input w-auto"
+                type="number"
+                step="0.1"
+                value={form.stamp_duty_pct}
+                onChange={(i) => change('stamp_duty_pct', +i.target.value)}
+              />
+            </div>
           </Card>
           <Card className="mt16">
             <h3>Support contact</h3>

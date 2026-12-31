@@ -1,6 +1,15 @@
 import { apiBaseUrl } from '../config';
 import { ApiError } from './identity';
-import type { HomeBuilder, HomeGroup, HomeLookups, HomeProject, HomeProperty, HomeTier } from './home';
+import {
+  listingPricing,
+  type HomeBuilder,
+  type HomeGroup,
+  type HomeLookups,
+  type HomeProject,
+  type HomeProperty,
+  type HomeTier,
+  type ListingPricing,
+} from './home';
 
 export type ListingProperty = HomeProperty & {
   plotArea: number;
@@ -39,6 +48,7 @@ type ListingRow = {
   listing_status: string;
   art_seed: number;
   inventory?: number;
+  pricing?: ListingPricing | string | null;
   cover_media_id?: string;
   group_seed: string;
   group_name: string;
@@ -135,6 +145,7 @@ const mapListings = (raw: ListingsResponse): ListingsPayload => {
       seed: row.art_seed,
       coverMediaId: row.cover_media_id || '',
       inventory: row.inventory || 0,
+      pricing: listingPricing(row.pricing),
       plotArea: row.plot_area || 0,
       possession: row.property_possession || '',
     };

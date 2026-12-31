@@ -31,6 +31,10 @@ def _payload(row: dict | None) -> dict:
             "auto_expire": _flag(row["auto_expire"]),
             "moderation": _flag(row["moderation"]),
             "platform_fee": _fee(row["platform_fee"]),
+            "gst_residential_uc": _fee(row.get("gst_residential_uc")),
+            "gst_other_uc": _fee(row.get("gst_other_uc")),
+            "gst_ready": _fee(row.get("gst_ready")),
+            "stamp_duty_pct": _fee(row.get("stamp_duty_pct")),
             "disclaimer": str(row["disclaimer"] or ""),
             "support_email": str(row.get("support_email") or ""),
             "support_phone": str(row.get("support_phone") or ""),
@@ -59,6 +63,16 @@ def save_admin_settings(db: Session, data, actor=None) -> dict:
         raise AuthError(422, "invalid_fee", "Enter a platform fee from 0 to 100.")
     if fee < 0 or fee > 100:
         raise AuthError(422, "invalid_fee", "Enter a platform fee from 0 to 100.")
+    try:
+        gst_residential = Decimal(str(data.gst_residential_uc))
+        gst_other = Decimal(str(data.gst_other_uc))
+        gst_ready = Decimal(str(data.gst_ready))
+        stamp_duty = Decimal(str(data.stamp_duty_pct))
+    except (InvalidOperation, ValueError):
+        raise AuthError(422, "invalid_rate", "Enter GST and stamp-duty rates from 0 to 100.")
+    for rate in (gst_residential, gst_other, gst_ready, stamp_duty):
+        if rate < 0 or rate > 100:
+            raise AuthError(422, "invalid_rate", "Enter GST and stamp-duty rates from 0 to 100.")
     if data.max_group_days < 1 or data.max_group_days > 365:
         raise AuthError(422, "invalid_duration", "Enter a maximum group duration from 1 to 365 days.")
     if data.min_tier_gap < 1 or data.min_tier_gap > 50:
@@ -72,6 +86,8 @@ def save_admin_settings(db: Session, data, actor=None) -> dict:
             "max_group_days = :max_group_days, min_tier_gap = :min_tier_gap, "
             "require_phone = :require_phone, auto_expire = :auto_expire, "
             "moderation = :moderation, platform_fee = :platform_fee, "
+            "gst_residential_uc = :gst_residential_uc, gst_other_uc = :gst_other_uc, "
+            "gst_ready = :gst_ready, stamp_duty_pct = :stamp_duty_pct, "
             "disclaimer = :disclaimer, support_email = :support_email, "
             "support_phone = :support_phone, support_hours = :support_hours, "
             "support_address = :support_address, updated_at = CURRENT_TIMESTAMP "
@@ -84,6 +100,10 @@ def save_admin_settings(db: Session, data, actor=None) -> dict:
             "auto_expire": 1 if data.auto_expire else 0,
             "moderation": 1 if data.moderation else 0,
             "platform_fee": fee,
+            "gst_residential_uc": gst_residential,
+            "gst_other_uc": gst_other,
+            "gst_ready": gst_ready,
+            "stamp_duty_pct": stamp_duty,
             "disclaimer": disclaimer,
             "support_email": (data.support_email or "").strip()[:255],
             "support_phone": (data.support_phone or "").strip()[:32],

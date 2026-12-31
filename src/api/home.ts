@@ -38,6 +38,34 @@ export type HomeGroup = {
   creatorId?: string;
 };
 
+export type ListingPricing = {
+  parking: number;
+  club: number;
+  reg: number;
+  maint: number;
+  other: number;
+};
+
+export const listingPricing = (value: unknown): ListingPricing | null => {
+  let stored = value;
+  if (typeof stored === 'string') {
+    try {
+      stored = stored ? JSON.parse(stored) : null;
+    } catch {
+      return null;
+    }
+  }
+  if (!stored || typeof stored !== 'object') return null;
+  const row = stored as Record<string, unknown>;
+  return {
+    parking: Number(row.parking) || 0,
+    club: Number(row.club) || 0,
+    reg: Number(row.reg) || 0,
+    maint: Number(row.maint) || 0,
+    other: Number(row.other) || 0,
+  };
+};
+
 export type HomeProperty = {
   id: string;
   title: string;
@@ -58,6 +86,7 @@ export type HomeProperty = {
   coverMediaId?: string;
   units?: string[];
   inventory?: number;
+  pricing?: ListingPricing | null;
 };
 
 export type HomeBuilder = {
@@ -137,6 +166,7 @@ type PropertyRow = {
   listing_status: string;
   art_seed: number;
   inventory?: number;
+  pricing?: ListingPricing | string | null;
   cover_media_id?: string;
   group_seed: string;
   group_name: string;
@@ -190,6 +220,7 @@ type GroupRow = {
   listing_status: string;
   art_seed: number;
   inventory?: number;
+  pricing?: ListingPricing | string | null;
   cover_media_id?: string;
   project_seed: string;
   project_name: string;
@@ -302,6 +333,7 @@ const mapHome = (raw: HomeResponse): HomePayload => {
       seed: row.art_seed,
       coverMediaId: row.cover_media_id || '',
       inventory: row.inventory || 0,
+      pricing: listingPricing(row.pricing),
     };
     const group: HomeGroup = {
       id: row.group_seed,
@@ -382,6 +414,7 @@ const mapHome = (raw: HomeResponse): HomePayload => {
       seed: row.art_seed,
       coverMediaId: row.cover_media_id || '',
       inventory: row.inventory || 0,
+      pricing: listingPricing(row.pricing),
     };
     const project: HomeProject = {
       id: row.project_seed,
